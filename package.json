@@ -1,0 +1,122 @@
+{
+  "name": "agent-inspector",
+  "displayName": "Agent Inspector",
+  "description": "See what your coding agents are actually doing.",
+  "version": "0.1.0",
+  "publisher": "neil",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/usio0108/agent-inspector.git"
+  },
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "npm run build && node --test tests/*.test.cjs",
+    "test:e2e": "npm run build && node tests/run-e2e.cjs",
+    "bench": "npm run build && node --expose-gc tests/benchmark.cjs",
+    "package": "vsce package --no-dependencies --no-rewrite-relative-links",
+    "vscode:prepublish": "npm run build"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agentInspector",
+          "title": "Agent Inspector",
+          "icon": "media/inspector.svg"
+        }
+      ]
+    },
+    "views": {
+      "agentInspector": [
+        {
+          "id": "agentInspector.overview",
+          "name": "Sessions",
+          "type": "webview",
+          "icon": "$(dashboard)"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "agentInspector.bind",
+        "title": "Choose Sessions for This Window",
+        "category": "Agent Inspector",
+        "icon": "$(add)"
+      },
+      {
+        "command": "agentInspector.session",
+        "title": "Select Active Session",
+        "category": "Agent Inspector",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "agentInspector.provider",
+        "title": "Filter Provider",
+        "category": "Agent Inspector",
+        "icon": "$(filter)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "agentInspector.bind",
+          "when": "view == agentInspector.overview",
+          "group": "navigation@0"
+        },
+        {
+          "command": "agentInspector.session",
+          "when": "view == agentInspector.overview",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentInspector.provider",
+          "when": "view == agentInspector.overview",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Agent Inspector",
+      "properties": {
+        "agentInspector.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Observe local agent transcripts in trusted workspaces."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.7",
+    "@types/vscode": "1.96.0",
+    "@vscode/test-electron": "3.1.0",
+    "@vscode/vsce": "4.1.1",
+    "eslint": "10.15.0",
+    "globals": "17.14.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

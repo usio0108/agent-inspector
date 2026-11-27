@@ -1,0 +1,9 @@
+**
+!dist/**
+!media/**
+!docs/**
+!README.md
+!CHANGELOG.md
+!SECURITY.md
+!LICENSE
+!package.json

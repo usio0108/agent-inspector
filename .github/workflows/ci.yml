@@ -1,0 +1,29 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - if: runner.os == 'Windows'
+        run: npm run test:e2e
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:e2e
+      - run: npm run package
+      - uses: actions/upload-artifact@v6
+        with:
+          name: agent-inspector-${{ runner.os }}
+          path: '*.vsix'
