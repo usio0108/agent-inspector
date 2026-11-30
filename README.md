@@ -29,23 +29,32 @@ Background tasks and subagents appear beneath the session that started them. A g
 - Codex supplies model, reasoning, estimated context, token counters and quota snapshots when its rollouts contain them.
 - Claude Code supplies model, token counts, and the latest request's input context from local transcripts. When the transcript omits the window size, the sidebar estimates the percentage for known model defaults or shows the input token count. The model name drops the `claude-` prefix, for example `opus-5-5`.
 - Claude Code transcripts record account quota only after a request is refused. The sidebar then shows that window at 100% with its reset time. To see quota at other times, see [Claude Code quota](#claude-code-quota).
-- Running and waiting require recent runtime evidence. Stale activity leaves the live list. Command rows use sanitized previews.
+- Running and waiting require recent runtime evidence. Stale activity leaves the live list. A running background command stays listed until its end is recorded, for up to 12 hours. Command rows use sanitized previews.
 - Task and completion previews appear in subagent Details when records supply them. Recent file and skill activity uses correlated tool evidence.
 
 ### Claude Code quota
 
-Claude Code sends 5-hour and weekly quota to a `statusLine` command. It sends quota only on Claude.ai subscription plans and only from the terminal CLI. The VS Code extension does not run `statusLine`. To show this quota, save it to `agent-inspector-statusline.json` in your Claude config directory. Add this entry to `~/.claude/settings.json`:
+Claude Code reports 5-hour and weekly quota on Claude.ai subscription plans. To show it in the sidebar, install the companion Claude Code plugin from this repository. When the sidebar first finds a Claude Code session, it offers to install the plugin. Select **Install**. You can also run **Agent Inspector: Install Claude Usage Plugin** from the Command Palette. To install it yourself, run these commands in Claude Code:
+
+```text
+/plugin marketplace add usio0108/agent-inspector
+/plugin install agent-inspector-usage@agent-inspector
+```
+
+Start a new Claude Code session after the install. To remove the plugin, run **Agent Inspector: Uninstall Claude Usage Plugin**. Uninstalling the extension also removes the plugin, after VS Code restarts. The plugin saves the quota to `agent-inspector-usage.json` in your Claude config directory each time Claude Code measures usage. It works in the terminal CLI and in the Claude Code VS Code extension.
+
+Without the plugin, you can save the quota from a `statusLine` command instead. Only the terminal CLI runs `statusLine`, so the value can lag behind recent VS Code use. Add this entry to `~/.claude/settings.json`:
 
 ```json
 "statusLine": {
   "type": "command",
-  "command": "cat > \"$HOME/.claude/agent-inspector-statusline.json\""
+  "command": "cat > \"$HOME/.claude/agent-inspector-usage.json\""
 }
 ```
 
-If you already use a `statusLine` command, write the file first and then pipe the input to your command, for example `tee "$HOME/.claude/agent-inspector-statusline.json" | your-command`. If you set `CLAUDE_CONFIG_DIR`, write the file in that directory.
+If you already use a `statusLine` command, write the file first and then pipe the input to your command, for example `tee "$HOME/.claude/agent-inspector-usage.json" | your-command`. If you set `CLAUDE_CONFIG_DIR`, write the file in that directory.
 
-The quota applies to every Claude Code session in the sidebar, including VS Code sessions. The value updates only when a CLI session refreshes its status line, so it can lag behind recent VS Code use. Agent Inspector reads only `rate_limits` from the file. It never reads Claude credentials and never sends account requests.
+The quota applies to every Claude Code session in the sidebar. Agent Inspector reads only `rate_limits` from the file. Neither the extension nor the plugin reads Claude credentials or sends account requests.
 
 [Capability matrix](docs/capability-matrix.md) · [Runtime research](docs/research.md) · [Verification](docs/verification.md) · [Security](SECURITY.md)
 

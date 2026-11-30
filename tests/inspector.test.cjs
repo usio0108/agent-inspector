@@ -113,12 +113,12 @@ test('keeps quota separate from context and estimates Claude context from the la
   assert.match(buildSidebar([session], session.key, '', at).html, /Context<\/span><strong>25%<\/strong>.*<span class="metric-note">250k\/1M<\/span>/);
 });
 
-test('reads Claude quota from the statusLine file and from a rejected request, without reading credentials', async t => {
+test('reads Claude quota from the usage file and from a rejected request, without reading credentials', async t => {
   const { collector, claudePath, workspace, logs, at } = await fixture(t);
   const claudeSession = () => collector.snapshot().find(s => s.root.identity.provider === 'Claude Code');
   const updatedBefore = claudeSession().root.updated;
   const resets = Math.floor(at / 1000) + 3600;
-  const statusline = path.join(path.dirname(logs.claude), 'agent-inspector-statusline.json');
+  const statusline = path.join(path.dirname(logs.claude), 'agent-inspector-usage.json');
   await fs.writeFile(statusline, '{"rate_limits":{"five_hour":{"used_perc');
   await collector.scanNow();
   assert.equal(claudeSession().root.metrics.rates, undefined);
@@ -211,6 +211,55 @@ test('lists running sessions first, oldest first unless dragged, then the saved 
   assert.deepEqual(keys(now + 5), ['c', 'b', 'a']);
   for (const [session, at] of [[a, now + 6], [b, now + 6], [c, now + 6]]) status(session, 'Completed', at);
   assert.deepEqual(keys(now + 7), ['a', 'b', 'c']);
+});
+
+test('keeps a Claude background command running until its task notification arrives', async t => {
+  const { collector, claudePath } = await fixture(t);
+  const pytest = () => collector.snapshot().find(s => s.root.identity.provider === 'Claude Code').root.tasks().find(task => task.id === 'bash-id');
+  assert.equal(pytest().status, 'Running');
+  await fs.appendFile(claudePath, line([{ type: 'queue-operation', operation: 'enqueue', sessionId: 'claude-root', timestamp: new Date().toISOString(),
+    content: '<task-notification>\n<task-id>bash-id</task-id>\n<tool-use-id>bash</tool-use-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>' }]));
+  await collector.scanNow();
+  assert.equal(pytest().status, 'Completed');
+});
+
+test('finds the Claude CLI and installs or removes the usage plugin with fixed commands', async t => {
+  const { findClaude, installPlugin, uninstallPlugin } = require('../dist/claude-plugin');
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-inspector-cli-'));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  const bundled = path.join(home, '.vscode', 'extensions', 'anthropic.claude-code-2.1.332-win32-x64', 'resources', 'native-binary', 'claude.exe');
+  await fs.mkdir(path.dirname(bundled), { recursive: true });
+  await fs.writeFile(bundled, '');
+  assert.equal(await findClaude({ PATH: '' }, home, 'win32'), bundled);
+  const onPath = path.join(base, 'bin', 'claude.exe');
+  await fs.mkdir(path.dirname(onPath), { recursive: true });
+  await fs.writeFile(onPath, '');
+  assert.equal(await findClaude({ PATH: path.dirname(onPath) }, home, 'win32'), onPath);
+  assert.equal(await findClaude({ PATH: '' }, path.join(base, 'nobody'), 'win32'), undefined);
+
+  const calls = [];
+  let installed = false;
+  const run = async args => {
+    calls.push(args.join(' '));
+    if (args[1] === 'list') return { code: 0, stdout: JSON.stringify(installed ? [{ id: 'agent-inspector-usage@agent-inspector' }] : []), stderr: '' };
+    if (args[1] === 'install') installed = true;
+    if (args[1] === 'uninstall') installed = false;
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  await installPlugin(run);
+  await uninstallPlugin(run);
+  await uninstallPlugin(run);
+  assert.deepEqual(calls, [
+    'plugin marketplace add usio0108/agent-inspector',
+    'plugin install agent-inspector-usage@agent-inspector --scope user',
+    'plugin list --json',
+    'plugin uninstall agent-inspector-usage@agent-inspector --scope user',
+    'plugin marketplace remove agent-inspector',
+    'plugin list --json',
+    'plugin marketplace remove agent-inspector',
+  ]);
+  await assert.rejects(installPlugin(async () => ({ code: 1, stdout: '', stderr: 'network unreachable\nmore' })), /Adding the marketplace failed: network unreachable/);
 });
 
 test('deduplicates events and keeps a completed turn when its start arrives later', () => {
@@ -452,8 +501,11 @@ test('shows delegated details, live actions and terminal rows for ten seconds', 
   const expired = buildSidebar(snapshot, snapshot[0].key, '', now + 10002);
   assert.doesNotMatch(expired.html, /Review finished|Reviewer|sample\.txt|npm run build/);
   assert.match(expired.html, /npm run test/);
+  // A running background command records nothing until it ends, so it stays listed while the session is idle.
   const idle = buildSidebar(snapshot, snapshot[0].key, '', now + 60_000);
-  assert.match(idle.html, /<section class="activity-section"><h3>Background tasks<\/h3><div data-empty-group><\/div><\/section>/);
+  assert.match(idle.html, /npm run test …<\/span><span class="row-meta">Running/);
+  const abandoned = buildSidebar(snapshot, snapshot[0].key, '', now + 13 * 60 * 60 * 1000);
+  assert.match(abandoned.html, /<section class="activity-section"><h3>Background tasks<\/h3><div data-empty-group><\/div><\/section>/);
   assert.match(idle.html, /<section class="activity-section"><h3>Subagents<\/h3><div class="agents" data-empty-group><\/div><\/section>/);
   assert.match(idle.html, /<h3>Subagents<\/h3>.*<h3>Background tasks<\/h3>/);
 });

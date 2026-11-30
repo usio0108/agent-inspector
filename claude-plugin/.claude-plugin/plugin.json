@@ -1,0 +1,15 @@
+{
+  "name": "agent-inspector-usage",
+  "version": "0.1.0",
+  "description": "Save Claude Code 5-hour and weekly usage for the Agent Inspector VS Code sidebar. Reads no credentials.",
+  "author": {
+    "name": "usio0108"
+  },
+  "homepage": "https://github.com/usio0108/agent-inspector",
+  "repository": "https://github.com/usio0108/agent-inspector",
+  "license": "MIT",
+  "keywords": ["usage", "rate-limits", "vscode"],
+  "hooks": [
+    "./hooks/usage.json"
+  ]
+}

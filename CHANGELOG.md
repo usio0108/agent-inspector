@@ -6,7 +6,9 @@
 - Add a collapsible Overview with per-session add and remove controls, plus a single Session section with provider filtering.
 - Reorder Overview rows and their collapsible cards by dragging or using the arrow keys.
 - Show context, token counts, and available quota. Mark usage above 60% in orange and at 90% or more in red.
-- Show Claude Code 5-hour and weekly quota from an opt-in `statusLine` file. Show a refused request as 100% with its reset time. Show Claude model names without the `claude-` prefix.
+- Show Claude Code 5-hour and weekly quota from the agent-inspector-usage Claude Code plugin, or from a `statusLine` file. Show a refused request as 100% with its reset time. Show Claude model names without the `claude-` prefix.
+- Install or uninstall the Claude usage plugin with one click, and remove it when the extension is uninstalled.
+- Keep running background commands listed until their end is recorded, and read Claude task notifications.
 - Show the time left and the clock time for each quota reset, and the context amount, such as `24k/1M`, under the Context bar.
 - List running sessions first, oldest first unless you reorder them. Other sessions keep the order you set.
 - Show subagent effort and one activity line. Nest background tasks under their owners and expire finished rows after 10 seconds.

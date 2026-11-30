@@ -1,0 +1,14 @@
+{
+  "name": "agent-inspector",
+  "owner": {
+    "name": "usio0108"
+  },
+  "description": "Claude Code companion plugin for the Agent Inspector VS Code extension.",
+  "plugins": [
+    {
+      "name": "agent-inspector-usage",
+      "source": "./claude-plugin",
+      "description": "Save Claude Code 5-hour and weekly usage for the Agent Inspector VS Code sidebar. Reads no credentials."
+    }
+  ]
+}

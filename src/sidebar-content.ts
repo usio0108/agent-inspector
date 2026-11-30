@@ -34,6 +34,14 @@ function deadline(status: Status, at: number): number {
   return at + (terminal(status) ? terminalLifetime : status === 'Unknown' ? activityLifetime : liveLifetime);
 }
 
+// Providers record nothing while a background command runs, so a running task stays listed until its end is recorded.
+// shortcut: a session killed mid-task leaves its row for up to 12 hours, add a process liveness check if that shows up.
+const backgroundLifetime = 12 * 60 * 60 * 1000;
+
+function taskDeadline(task: Task): number {
+  return task.status === 'Running' ? task.updated + backgroundLifetime : deadline(task.status, task.updated);
+}
+
 function id(...values: string[]): string {
   return createHash('sha256').update(JSON.stringify(values)).digest('hex').slice(0, 32);
 }
@@ -136,14 +144,14 @@ function activity(member: Projection, render: RenderState): string {
 }
 
 function taskRow(task: Task, key: string, render: RenderState): string {
-  const state = observedStatus(task.status, task.updated, render.now);
+  const state = task.status;
   const command = task.command ?? (task.id.startsWith('cell:') ? 'Async tool execution' : 'Background command');
   const directory = task.cwd && inside(task.owner.workspace, task.cwd) ? task.cwd : undefined;
   return disclosure(key, '<span class="row-title">' + e(command) + '</span>' +
     '<span class="row-meta">' + e(statusLabel(state)) + duration(task.start, state === 'Running' ? undefined : task.updated) + '</span>',
     '<div class="item-body">' +
     (directory ? details([['Working directory', directory]]) : '<p class="empty-inline">Working directory unavailable</p>') + '</div>',
-    { className: 'item', expire: expire(deadline(task.status, task.updated), render) });
+    { className: 'item', expire: expire(taskDeadline(task), render) });
 }
 
 function agentRows(session: Session, display: RenderState): string {
@@ -200,7 +208,7 @@ function agentRows(session: Session, display: RenderState): string {
 }
 
 function taskList(member: Projection, key: string, render: RenderState, keepEmpty = false): string {
-  const items = member.tasks().filter(task => visibleUntil(task.status, task.updated, render.now)).slice(0, 20)
+  const items = member.tasks().filter(task => render.now < taskDeadline(task)).slice(0, 20)
     .map(task => taskRow(task, id(key, task.id), render)).join('');
   return items || keepEmpty ? '<section class="activity-section"' + (keepEmpty ? '' : ' data-empty-group') +
     '><h3>Background tasks</h3><div data-empty-group>' + items + '</div></section>' : '';

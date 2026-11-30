@@ -14,9 +14,9 @@ const recentMs = 72 * 60 * 60 * 1000;
 const chunkSize = 128 * 1024;
 const initialBytes = 2 * 1024 * 1024;
 const adapters = { Codex: codex, 'Claude Code': claude };
-/** Written by a user-configured Claude Code statusLine command; see README. */
-export const claudeStatuslineFile = 'agent-inspector-statusline.json';
-const statuslineBytes = 64 * 1024;
+/** Written by the agent-inspector-usage Claude Code plugin or a statusLine command; see README. */
+export const claudeUsageFile = 'agent-inspector-usage.json';
+const usageBytes = 64 * 1024;
 
 export interface Logs { codex: string; claude: string }
 interface Source extends Candidate { stat: Stats; base: string }
@@ -298,9 +298,9 @@ export class Collector {
 
   private async readClaudeQuota(): Promise<boolean> {
     try {
-      const file = path.join(await realpath(path.dirname(this.logs.claude)), claudeStatuslineFile);
+      const file = path.join(await realpath(path.dirname(this.logs.claude)), claudeUsageFile);
       const stat = await lstat(file);
-      if (!stat.isFile() || stat.size > statuslineBytes) return false;
+      if (!stat.isFile() || stat.size > usageBytes) return false;
       if (this.claudeQuota && unchanged(this.claudeQuota.stat, stat)) return false;
       const handle = await open(file, 'r');
       try {
@@ -312,7 +312,7 @@ export class Collector {
         this.claudeQuota = { stat: actual, rates };
         return true;
       } finally { await handle.close(); }
-    } catch { return false; /* The statusLine file is optional. */ }
+    } catch { return false; /* The usage file is optional. */ }
   }
 
   private watch(dirs: ReadonlySet<string>): void {

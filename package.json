@@ -3,7 +3,8 @@
   "displayName": "Agent Inspector",
   "description": "Monitor local Codex and Claude Code sessions, context, quotas, subagents, and background tasks in VS Code.",
   "version": "0.1.0",
-  "publisher": "neil",
+  "publisher": "usio0108",
+  "icon": "media/icon.png",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -36,7 +37,8 @@
     "test:e2e": "npm run build && node tests/run-e2e.cjs",
     "bench": "npm run build && node --expose-gc tests/benchmark.cjs",
     "package": "vsce package --no-dependencies",
-    "vscode:prepublish": "npm run build"
+    "vscode:prepublish": "npm run build",
+    "vscode:uninstall": "node ./dist/uninstall.js"
   },
   "contributes": {
     "viewsContainers": {
@@ -81,6 +83,16 @@
         "title": "Filter Provider",
         "category": "Agent Inspector",
         "icon": "$(filter)"
+      },
+      {
+        "command": "agentInspector.installClaudeUsage",
+        "title": "Install Claude Usage Plugin",
+        "category": "Agent Inspector"
+      },
+      {
+        "command": "agentInspector.uninstallClaudeUsage",
+        "title": "Uninstall Claude Usage Plugin",
+        "category": "Agent Inspector"
       }
     ],
     "menus": {

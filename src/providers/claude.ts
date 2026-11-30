@@ -123,6 +123,13 @@ export const claude: Adapter = {
       }
       return;
     }
+    if (record.type === 'queue-operation' && record.operation === 'enqueue' && typeof record.content === 'string') {
+      const notice = /^<task-notification>\s*<task-id>([^<]+)<\/task-id>[\s\S]*?<status>([a-z_]+)<\/status>/.exec(record.content);
+      const taskId = id(notice?.[1]);
+      const state = status(notice?.[2]);
+      if (taskId && state !== 'Unknown') emit({ type: 'task.updated', taskId, status: state }, 'Transcript', at);
+      return;
+    }
     if (record.type === 'system' && record.subtype === 'task_notification') {
       const taskId = id(record.taskId ?? record.task_id);
       const state = status(record.status);

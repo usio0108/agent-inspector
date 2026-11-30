@@ -3,7 +3,8 @@ import * as path from 'node:path';
 import { realpath, stat } from 'node:fs/promises';
 import * as vscode from 'vscode';
 import { inside, localPath, sensitivePath, skillRoots } from './boundary';
-import { Collector, type Logs } from './collector';
+import { claudeUsageFile, Collector, type Logs } from './collector';
+import { cli, findClaude, installPlugin, isInstalled, uninstallPlugin } from './claude-plugin';
 import type { Provider } from './events';
 import { sessionKey, sessionTitle, type FileTarget } from './sidebar-content';
 import type { Session } from './state';
@@ -76,7 +77,12 @@ export function activate(context: vscode.ExtensionContext): void {
     scanning = false;
     if (config() && vscode.workspace.isTrusted && roots.length) {
       scanning = true;
-      collector = new Collector(roots, logs, sessions => { current = sessions; scanning = false; render(); });
+      collector = new Collector(roots, logs, sessions => {
+        current = sessions;
+        scanning = false;
+        render();
+        if (sessions.some(session => session.root.identity.provider === 'Claude Code')) void offerUsagePlugin();
+      });
       collector.start();
     }
     render();
@@ -99,7 +105,43 @@ export function activate(context: vscode.ExtensionContext): void {
     window.setAdded([...Array.from(window.added).filter(key => !available.has(key)), ...choice.map(item => item.key)]);
     render(true);
   };
+  // The companion Claude Code plugin changes Claude Code's own configuration, so it runs only from a person's click.
+  const pluginAction = async (title: string, action: typeof installPlugin, done: string) => {
+    const claude = await findClaude();
+    if (!claude) {
+      void vscode.window.showErrorMessage('Agent Inspector could not find the Claude Code CLI. Install Claude Code, then try again.');
+      return false;
+    }
+    try {
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, () => action(cli(claude)));
+      void vscode.window.showInformationMessage(done);
+      return true;
+    } catch (error) {
+      void vscode.window.showErrorMessage('Agent Inspector: ' + (error instanceof Error ? error.message : String(error)));
+      return false;
+    }
+  };
+  const installUsage = () => pluginAction('Installing the Claude usage plugin…', installPlugin,
+    'Claude usage plugin installed. Start a new Claude Code session to show its usage.');
+  const uninstallUsage = () => pluginAction('Uninstalling the Claude usage plugin…', uninstallPlugin,
+    'Claude usage plugin uninstalled. Running Claude Code sessions keep it until they restart.');
+  const prompted = 'claudeUsagePrompted';
+  let offering = false;
+  const offerUsagePlugin = async () => {
+    if (offering || context.globalState.get(prompted)) return;
+    offering = true;
+    const usageFile = path.join(path.dirname(logs.claude), claudeUsageFile);
+    const claude = await stat(usageFile).then(() => undefined, () => findClaude());
+    if (!claude || await isInstalled(cli(claude))) return;
+    const choice = await vscode.window.showInformationMessage(
+      'Show Claude Code 5-hour and weekly usage in Agent Inspector? This installs the agent-inspector-usage Claude Code plugin, which reads no credentials.',
+      'Install', 'Not Now');
+    if (choice) await context.globalState.update(prompted, true);
+    if (choice === 'Install') await installUsage();
+  };
   const register = (name: string, action: () => unknown) => context.subscriptions.push(vscode.commands.registerCommand('agentInspector.' + name, action));
+  register('installClaudeUsage', installUsage);
+  register('uninstallClaudeUsage', uninstallUsage);
   register('bind', bind);
   register('detect', () => { window.detect(); render(true); });
   register('session', async () => {
