@@ -108,15 +108,15 @@ exports.run = async () => {
     assert.match(sidebar.content.html, /Load the example skill/);
     assert.match(sidebar.content.html, /fixture-other-window[^]*?data-action="add-session"/);
     assert.equal((sidebar.content.html.match(/<article class="card/g) ?? []).length, 2);
-    assert.match(sidebar.content.html, /5-hour quota used/);
+    assert.match(sidebar.content.html, /aria-label="5-hour"/);
     const settings = vscode.workspace.getConfiguration('agentInspector');
     try {
       await settings.update('quotaDisplay', 'remaining', vscode.ConfigurationTarget.Workspace);
-      await until(() => sidebar.content.html.includes('5-hour quota remaining'), 'Quota settings did not update the sidebar');
+      await until(() => sidebar.content.html.includes('5-hour remaining'), 'Quota settings did not update the sidebar');
     } finally {
       await settings.update('quotaDisplay', undefined, vscode.ConfigurationTarget.Workspace);
     }
-    await until(() => sidebar.content.html.includes('5-hour quota used'), 'Default quota display did not return');
+    await until(() => sidebar.content.html.includes('aria-label="5-hour"'), 'Default quota display did not return');
 
     let panel;
     if (process.env.INSPECTOR_SCREENSHOT) {

@@ -22,7 +22,7 @@ Expand **Overview** to see session names and status dots. Use **−** to remove 
 
 Drag an Overview row by its handle to reorder the cards. You can also focus the handle and press Up or Down. Each card can collapse independently. Running sessions always appear first, with the oldest first. You can reorder running sessions among themselves. When a session stops, it returns to the order you set.
 
-Each card shows the session title, model, reasoning, and elapsed time. Usage shows the quota used above Context. The bars turn orange above 60% used and red at 90% used. Set `agentInspector.quotaDisplay` to `remaining` to show the quota remaining. Expand **Tokens** for counts or **Details** for the session ID and workspace path. If the provider has no title, the sidebar uses a short preview of the first prompt when available.
+Each card shows the session title, model, reasoning, and elapsed time. Usage shows the quota used above Context, labeled by window (5-hour, Weekly). The bars turn orange above 60% used and red at 90% used. Set `agentInspector.quotaDisplay` to `remaining` to show the quota remaining. Expand **Tokens** for counts or **Details** for the session ID and workspace path. If the provider has no title, the sidebar uses a short preview of the first prompt when available.
 
 Background tasks and subagents appear beneath the session that started them. A green dot marks observed running status and a red dot marks observed waiting for input. Finished background tasks and subagents stay visible for 10 seconds. Expand a subagent to see its current or most recent activity on one line. File and skill names open in the editor, and **Diff** opens a tracked Git change.
 

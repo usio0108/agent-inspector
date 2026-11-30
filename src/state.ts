@@ -84,6 +84,21 @@ export function sessionStatus(member: Projection, now: number, state = member.tu
   return open ? 'Running' : observedStatus(state, member.identity.child ? at : Math.max(at, member.updated), now);
 }
 
+// Providers record nothing while a background command runs, so a running task stays listed until its end is recorded.
+// shortcut: a session killed mid-task leaves its row for up to 12 hours, add a process liveness check if that shows up.
+export const backgroundLifetime = 12 * 60 * 60 * 1000;
+
+/** A session whose turn ended keeps working while a background command or a delegated agent it started still runs. */
+export function workStatus(session: Session, now: number): Status {
+  const state = sessionStatus(session.root, now);
+  if (state === 'Running' || state === 'Waiting') return state;
+  const ended = new Set(session.agents.filter(agent => agent.status && terminal(agent.status)).map(agent => agent.id));
+  const busy = session.root.tasks().some(task => task.status === 'Running' && now - task.updated < backgroundLifetime) ||
+    session.members.some(member => member.identity.child && !ended.has(member.identity.agentId) && !terminal(member.turn?.status ?? 'Unknown') &&
+      (observedStatus('Running', member.updated, now) === 'Running' || sessionStatus(member, now) === 'Running'));
+  return busy ? 'Running' : state;
+}
+
 export function terminal(status: Status): boolean {
   return status === 'Completed' || status === 'Failed' || status === 'Cancelled';
 }

@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { escapeHtml as e, inside } from './boundary';
 import type { Provider, Status, Usage } from './events';
 import { defaultClaudeWindow } from './providers/claude';
-import { observedStatus, sessionStatus, terminal, type AgentUpdate, type Projection, type Session, type Task } from './state';
+import { backgroundLifetime, observedStatus, sessionStatus, terminal, workStatus, type AgentUpdate, type Projection, type Session, type Task } from './state';
 
 export interface FileTarget {
   path: string;
@@ -34,10 +34,6 @@ function deadline(status: Status, at: number): number {
   return at + (terminal(status) ? terminalLifetime : status === 'Unknown' ? activityLifetime : liveLifetime);
 }
 
-// Providers record nothing while a background command runs, so a running task stays listed until its end is recorded.
-// shortcut: a session killed mid-task leaves its row for up to 12 hours, add a process liveness check if that shows up.
-const backgroundLifetime = 12 * 60 * 60 * 1000;
-
 function taskDeadline(task: Task): number {
   return task.status === 'Running' ? task.updated + backgroundLifetime : deadline(task.status, task.updated);
 }
@@ -56,7 +52,7 @@ function dot(status: Status | 'Standby'): string {
 }
 
 function cardStatus(session: Session, now: number): Status | 'Standby' {
-  const state = sessionStatus(session.root, now);
+  const state = workStatus(session, now);
   return terminal(state) && session.root.identity.runtime !== 'Exec' ? 'Standby' : state;
 }
 
@@ -186,17 +182,18 @@ function agentRows(session: Session, display: RenderState): string {
     const name = e(agent.name ?? 'Subagent');
     const effort = member?.metrics.effort ?? agent.effort;
     const agentModel = member?.metrics.model ?? agent.model;
+    const label = agentModel ? e(modelLabel(agentModel)) : name;
     const assigned = details([
       ['Task', agent.task],
+      ['Agent', agentModel ? agent.name : undefined],
       ['Parent', agent.parent && agent.parent !== root ? session.agents.find(parent => parent.id === agent.parent)?.name ?? 'Subagent' : undefined],
-      ['Model', agentModel && modelLabel(agentModel)],
       ...(member ? tokens(member.usage) : []),
       ['Result', terminal(raw) ? agent.result : undefined],
     ]) || '<p class="empty-inline">Details unavailable</p>';
     const detailsPanel = disclosure(key + ':details', 'Details', assigned, { className: 'minor' });
     const current = member ? activity(member, display) : '';
     const tasks = member ? taskList(member, key, display) : '';
-    return '<div class="agent-branch">' + disclosure(key, dot(state) + '<span class="agent-label"><span class="row-title" title="' + name + '">' + name + '</span>' +
+    return '<div class="agent-branch">' + disclosure(key, dot(state) + '<span class="agent-label"><span class="row-title" title="' + name + '">' + label + '</span>' +
       (effort ? ' / <span class="effort">' + e(effort) + '</span>' : '') + '</span>' +
       '<span class="row-meta">' + duration(start, terminal(raw) ? agent.at : state === 'Running' || state === 'Waiting' ? undefined : member?.updated ?? agent.at) + '</span>',
       '<div class="item-body">' + current + detailsPanel + tasks + '</div>',
@@ -226,11 +223,11 @@ function sessionCard(session: Session, key: string, active: boolean, render: Ren
     ? metrics.context.toLocaleString() + ' tokens' : undefined;
   const quota = metrics.rates?.flatMap(rate => {
     if (rate.reset && rate.reset <= now) return [];
-    const label = rate.minutes === 300 ? '5-hour quota' : rate.minutes === 10080 ? 'Weekly quota' : rate.minutes ? rate.minutes + ' min quota' : 'Quota';
+    const label = rate.minutes === 300 ? '5-hour' : rate.minutes === 10080 ? 'Weekly' : rate.minutes ? rate.minutes + ' min' : 'Quota';
     const percent = quotaDisplay === 'remaining' ? 100 - rate.used : rate.used;
     const trailing = rate.reset ? '<time class="reset" title="' + e(new Date(rate.reset).toLocaleString()) +
       '" data-reset="' + rate.reset + '"></time>' : '';
-    return meter(label + ' ' + quotaDisplay, percent, { consumed: rate.used, trailing });
+    return meter(quotaDisplay === 'remaining' ? label + ' remaining' : label, percent, { consumed: rate.used, trailing });
   }).join('') || '<p class="muted quota-empty">Account quota unavailable</p>';
   const agentList = agentRows(session, render);
   const sessionActive = '<section class="activity-section"><h3>Subagents</h3><div class="agents" data-empty-group>' + agentList + '</div></section>' +

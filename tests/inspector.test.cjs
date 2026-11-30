@@ -129,7 +129,7 @@ test('reads Claude quota from the usage file and from a rejected request, withou
   assert.deepEqual(session.root.metrics.rates.map(rate => [rate.minutes, rate.used]), [[300, 42], [10080, 7]]);
   assert.equal(session.root.updated, updatedBefore);
   const html = buildSidebar([session], session.key, '', at).html;
-  assert.match(html, /5-hour quota used<\/span><strong>42%<\/strong>/);
+  assert.match(html, /5-hour<\/span><strong>42%<\/strong>/);
 
   const later = Date.now() + 60_000;
   await fs.appendFile(claudePath, line([
@@ -340,10 +340,10 @@ test('keeps sparse model settings when replaying a long Codex log tail', async t
 });
 
 test('keeps manually added sessions alongside live and standby sessions', async t => {
-  const { collector, codexPath, workspace, at } = await fixture(t);
+  const { collector, codexPath, claudePath, workspace, at } = await fixture(t);
   const found = collector.snapshot();
-  const codex = found.find(session => session.root.identity.provider === 'Codex');
-  const claude = found.find(session => session.root.identity.provider === 'Claude Code');
+  let codex = found.find(session => session.root.identity.provider === 'Codex');
+  let claude = found.find(session => session.root.identity.provider === 'Claude Code');
   const other = new WindowSessions();
   const window = new WindowSessions();
   const active = () => window.activeKey(window.visible(found, at), at);
@@ -362,10 +362,20 @@ test('keeps manually added sessions alongside live and standby sessions', async 
     codexMeta(workspace, 'older-standby', at - 100_000),
     event(at - 99_000, 'task_complete', { turn_id: 'older-turn' }),
   ]));
-  await fs.appendFile(codexPath, line([event(at + 1, 'task_complete', { turn_id: 'turn-root' })]));
+  await fs.appendFile(codexPath, line([
+    start(at, 'poll-done', 'write_stdin', { session_id: 1234, chars: '' }),
+    end(at, 'poll-done', 'Chunk ID: example\nWall time: 0.1 seconds\nProcess exited with code 0\nOutput:\n'),
+    event(at + 1, 'task_complete', { turn_id: 'turn-root' }),
+  ]));
+  // Finish the fixture's background work so each session goes idle on its own turn.
+  for (const child of ['child', 'grandchild']) {
+    await fs.appendFile(path.join(path.dirname(codexPath), 'rollout-local-' + child + '.jsonl'), line([event(at, 'task_complete', { turn_id: child + '-turn' })]));
+  }
+  await fs.appendFile(claudePath, line([claudeRow(workspace, 'claude-root', at - 2000, 'system', { subtype: 'task_notification', taskId: 'bash-id', status: 'completed' })]));
   await collector.scanNow();
   window.detect();
   const detected = collector.snapshot();
+  [codex, claude] = [codex, claude].map(session => detected.find(found => found.key === session.key));
   assert.equal(detected.length, 3);
   const visible = window.visible(detected, at + 2);
   assert.deepEqual(visible.map(s => s.key), [codex.key, claude.key]);
@@ -437,12 +447,12 @@ test('uses provider titles and prompt previews before the model, with usage abov
   const codex = collector.snapshot().find(s => s.root.identity.provider === 'Codex');
   const { html } = buildSidebar([codex], codex.key, '', at);
   assert.match(html, /class="session-card" open><summary[^>]*><h2[^>]*>Inspect &lt;project&gt;<\/h2><\/summary><header><p class="model"><span[^>]*>fixture-codex<\/span> \/ <span class="effort">high<\/span><\/p>/);
-  assert.match(html, /<h3>Usage<\/h3>.*5-hour quota used.*Tokens.*Context/);
-  assert.match(html, /aria-label="5-hour quota used" max="100" value="25"/);
+  assert.match(html, /<h3>Usage<\/h3>.*5-hour.*Tokens.*Context/);
+  assert.match(html, /aria-label="5-hour" max="100" value="25"/);
   assert.match(html, /Context<\/span><strong>8%<\/strong>/);
   assert.match(buildSidebar([], undefined, '', at, 'used', [codex]).html, /ctx 8% 20k\/260k/);
   const remaining = buildSidebar([codex], codex.key, '', at, 'remaining').html;
-  assert.match(remaining, /aria-label="5-hour quota remaining" max="100" value="75"/);
+  assert.match(remaining, /aria-label="5-hour remaining" max="100" value="75"/);
   await fs.appendFile(index, line([{ id: 'codex-root', thread_name: 'access token: hidden' }]));
   await collector.scanNow();
   assert.equal(titleFor('Codex'), 'Inspect the example project');
@@ -459,8 +469,8 @@ test('colors quota and context bars by consumption', async t => {
   };
   const sixty = await render(600, at);
   assert.match(sixty, /class="" aria-label="Context" max="100" value="60"/);
-  assert.match(sixty, /class="warning" aria-label="5-hour quota remaining" max="100" value="39"/);
-  assert.match(sixty, /class="critical" aria-label="Weekly quota remaining" max="100" value="10"/);
+  assert.match(sixty, /class="warning" aria-label="5-hour remaining" max="100" value="39"/);
+  assert.match(sixty, /class="critical" aria-label="Weekly remaining" max="100" value="10"/);
   assert.match(await render(610, at + 1), /class="warning" aria-label="Context"/);
   assert.match(await render(900, at + 2), /class="critical" aria-label="Context"/);
 });
@@ -544,10 +554,30 @@ test('keeps a Claude session running while a tool call is open and the transcrip
     return buildSidebar(snapshot, snapshot[0].key, '', at).html;
   };
   await fs.appendFile(claudePath, line([
+    claudeRow(workspace, 'claude-root', now - 1, 'system', { subtype: 'task_notification', taskId: 'bash-id', status: 'completed' }),
     claudeRow(workspace, 'claude-root', now, 'user', { message: { role: 'user', content: 'run the slow build' } }),
     claudeRow(workspace, 'claude-root', now + 1, 'assistant', { message: { content: [use('slow-build', 'Bash', { command: 'mvn compile' })] } }),
   ]));
   await collector.scanNow();
   assert.match(observe(now + 85_000), /dot running/);
   assert.match(observe(now + 31 * 60_000), /dot unknown/);
+});
+
+test('keeps a Claude session card running after its turn ends while background work runs', async t => {
+  const { collector, claudePath, workspace } = await fixture(t);
+  const now = Date.now() + 1000;
+  const card = () => {
+    const snapshot = collector.snapshot().filter(session => session.root.identity.provider === 'Claude Code');
+    return buildSidebar(snapshot, snapshot[0].key, '', now + 60_000).html;
+  };
+  await fs.appendFile(claudePath, line([
+    claudeRow(workspace, 'claude-root', now, 'user', { message: { role: 'user', content: 'review it in the background' } }),
+    claudeRow(workspace, 'claude-root', now + 1, 'assistant', { message: { id: 'ended', stop_reason: 'end_turn', content: [{ type: 'text', text: 'started' }] } }),
+  ]));
+  await collector.scanNow();
+  assert.doesNotMatch(card(), /dot standby/);
+  await fs.appendFile(claudePath, line([{ type: 'queue-operation', operation: 'enqueue', sessionId: 'claude-root', timestamp: new Date(now + 2).toISOString(),
+    content: '<task-notification>\n<task-id>bash-id</task-id>\n<status>completed</status>\n</task-notification>' }]));
+  await collector.scanNow();
+  assert.match(card(), /dot standby/);
 });

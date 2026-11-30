@@ -1,5 +1,5 @@
 import type { Provider } from './events';
-import { sessionStatus, type Session } from './state';
+import { workStatus, type Session } from './state';
 
 export class WindowSessions {
   private keys = new Set<string>();
@@ -64,7 +64,7 @@ export class WindowSessions {
    */
   ordered(sessions: readonly Session[], active?: string, now = Date.now()): Session[] {
     const saved = this.saved(sessions, active);
-    const byKey = new Map(saved.filter(session => sessionStatus(session.root, now) === 'Running').map(session => [session.key, session]));
+    const byKey = new Map(saved.filter(session => workStatus(session, now) === 'Running').map(session => [session.key, session]));
     this.running = this.running.filter(key => byKey.has(key));
     for (const key of byKey.keys()) if (!this.running.includes(key)) this.running.push(key);
     return [...this.running.map(key => byKey.get(key) as Session), ...saved.filter(session => !byKey.has(session.key))];
@@ -107,6 +107,6 @@ export class WindowSessions {
 }
 
 function live(session: Session, now: number): boolean {
-  const status = sessionStatus(session.root, now);
+  const status = workStatus(session, now);
   return status === 'Running' || status === 'Waiting';
 }
