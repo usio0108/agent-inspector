@@ -6,11 +6,13 @@ Agent Inspector is a read-only sidebar for local Codex and Claude Code sessions 
 
 ## Install
 
-Use VS Code 1.96 or later. In Extensions, choose **Install from VSIX…** and select `agent-inspector-0.1.0.vsix`. You can also install from a terminal.
+Use VS Code 1.96 or later. In Extensions, search for **Agent Inspector** by usio0108 and select **Install**. You can also install from a terminal.
 
 ```sh
-code --install-extension agent-inspector-0.1.0.vsix
+code --install-extension usio0108.ai-agent-inspector
 ```
+
+To install a local build, choose **Install from VSIX…** in Extensions and select `ai-agent-inspector-0.1.0.vsix`.
 
 1. Open a trusted workspace folder and run Codex or Claude Code as usual.
 2. Select **Agent Inspector** in the Activity Bar. Sessions appear automatically. The most recent interactive session for each provider stays visible in standby after its turn ends.

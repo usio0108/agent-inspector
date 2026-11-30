@@ -1,5 +1,5 @@
 {
-  "name": "agent-inspector",
+  "name": "ai-agent-inspector",
   "displayName": "Agent Inspector",
   "description": "Monitor local Codex and Claude Code sessions, context, quotas, subagents, and background tasks in VS Code.",
   "version": "0.1.0",

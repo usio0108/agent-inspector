@@ -97,7 +97,7 @@ exports.run = async () => {
       codexMeta(workspace, 'another-window', at),
       { timestamp: new Date(at).toISOString(), type: 'turn_context', payload: { model: 'fixture-other-window' } },
     ]));
-    const extension = vscode.extensions.getExtension('usio0108.agent-inspector');
+    const extension = vscode.extensions.getExtension('usio0108.ai-agent-inspector');
     assert(extension);
     await extension.activate();
     await vscode.commands.executeCommand('workbench.view.extension.agentInspector');
