@@ -52,7 +52,7 @@
       "agentInspector": [
         {
           "id": "agentInspector.overview",
-          "name": "Sessions",
+          "name": "Agent Inspector",
           "type": "webview",
           "icon": "$(dashboard)"
         }
