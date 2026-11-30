@@ -5,7 +5,7 @@ import * as vscode from 'vscode';
 import { inside, localPath, sensitivePath, skillRoots } from './boundary';
 import { Collector, type Logs } from './collector';
 import type { Provider } from './events';
-import { sessionKey, type FileTarget } from './sidebar-content';
+import { sessionKey, sessionTitle, type FileTarget } from './sidebar-content';
 import type { Session } from './state';
 import { Sidebar } from './views';
 import { WindowSessions } from './window-sessions';
@@ -22,9 +22,26 @@ export function activate(context: vscode.ExtensionContext): void {
   let collector: Collector | undefined;
   let current: Session[] = [];
   let scanning = true;
-  const sidebar = new Sidebar(context.extensionUri, (type, key) => {
-    if (type === 'bind') { void bind(); return; }
+  const sidebar = new Sidebar(context.extensionUri, (type, key, targetKey) => {
     if (!key) return;
+    if (type === 'move-before' || type === 'move-after') {
+      const visible = window.visible(current);
+      const source = visible.find(session => sessionKey(session) === key);
+      const target = visible.find(session => sessionKey(session) === targetKey);
+      if (source && target && window.move(source.key, target.key, type === 'move-after', current)) render();
+      return;
+    }
+    if (type === 'add-session' || type === 'remove-session') {
+      const session = window.candidates(current).find(candidate => sessionKey(candidate) === key);
+      if (!session) return;
+      if (type === 'add-session') {
+        window.setAdded([...window.added, session.key]);
+        window.select(session.key, current);
+      } else {
+        window.remove(session.key);
+      }
+      render(true);
+    }
     if (type === 'active') {
       const session = window.visible(current).find(candidate => sessionKey(candidate) === key);
       if (session && window.select(session.key, current)) render(true);
@@ -35,14 +52,20 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   });
   const render = (reveal = false) => {
+    const now = Date.now();
+    const included = window.included(current, now);
+    const visible = window.candidates(included);
+    const candidates = window.candidates(current);
     const empty = !vscode.workspace.isTrusted ? 'Trust this workspace to inspect sessions.' :
       !config() ? 'Agent Inspector is disabled.' :
       !vscode.workspace.workspaceFolders?.length ? 'Open a local workspace to find sessions.' :
       scanning ? 'Looking for local sessions…' :
-      !current.length ? 'Start an agent in this workspace to find sessions.' :
-      window.provider && current.some(session => window.has(session.key)) ? 'No sessions match this provider filter.' :
-      'Choose the sessions running in this window.';
-    sidebar.update(window.visible(current), window.activeKey(current), empty, reveal);
+      candidates.length ? 'Add a session to show its card.' :
+      window.provider && current.length ? 'No sessions match this provider filter.' :
+      'Waiting for an agent to run in this workspace.';
+    const quotaDisplay = vscode.workspace.getConfiguration('agentInspector').get('quotaDisplay') === 'remaining' ? 'remaining' : 'used';
+    const active = window.activeKey(visible, now);
+    sidebar.update(window.candidates(window.ordered(included, active)), active, empty, quotaDisplay, candidates, reveal);
   };
   const reload = () => {
     collector?.dispose();
@@ -60,25 +83,28 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   const pick = (session: Session) => {
     const { identity, metrics } = session.root;
-    return { label: metrics.model ?? 'Unknown model', description: path.basename(identity.workspace),
-      detail: identity.provider + ' · ' + identity.sessionId, key: session.key, picked: window.has(session.key) };
+    return { label: sessionTitle(session), description: metrics.model ?? identity.provider,
+      detail: path.basename(identity.workspace) + ' · ' + identity.sessionId, key: session.key };
   };
   const bind = async () => {
     if (!current.length) {
-      void vscode.window.showInformationMessage('Start or resume a local agent in this workspace, then choose the session for this window.');
+      void vscode.window.showInformationMessage('Start or resume a local agent in this workspace to find sessions.');
       return;
     }
-    const choice = await vscode.window.showQuickPick([...current].reverse().map(pick),
-      { canPickMany: true, placeHolder: 'Choose sessions for this VS Code window', matchOnDetail: true });
+    const choices = current.map(session => ({ ...pick(session), picked: window.added.has(session.key) }));
+    const choice = await vscode.window.showQuickPick(choices,
+      { canPickMany: true, placeHolder: 'Check sessions to add alongside automatically detected sessions', matchOnDetail: true });
     if (!choice) return;
-    window.replace(choice.map(item => item.key), current);
+    const available = new Set(choices.map(item => item.key));
+    window.setAdded([...Array.from(window.added).filter(key => !available.has(key)), ...choice.map(item => item.key)]);
     render(true);
   };
   const register = (name: string, action: () => unknown) => context.subscriptions.push(vscode.commands.registerCommand('agentInspector.' + name, action));
   register('bind', bind);
+  register('detect', () => { window.detect(); render(true); });
   register('session', async () => {
     const items = window.visible(current).map(pick);
-    if (!items.length) { await bind(); return; }
+    if (!items.length) return;
     const choice = await vscode.window.showQuickPick(items, { placeHolder: 'Choose the active session', matchOnDetail: true });
     if (choice && window.select(choice.key, current)) render(true);
   });
@@ -107,7 +133,10 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   context.subscriptions.push(sidebar, vscode.window.registerWebviewViewProvider('agentInspector.overview', sidebar),
     vscode.workspace.onDidChangeWorkspaceFolders(reload), vscode.workspace.onDidGrantWorkspaceTrust(reload),
-    vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('agentInspector.enabled')) reload(); }));
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration('agentInspector.enabled')) reload();
+      else if (event.affectsConfiguration('agentInspector.quotaDisplay')) render();
+    }));
   stop = () => { collector?.dispose(); sidebar.dispose(); };
   context.subscriptions.push({ dispose: () => stop?.() });
   reload();

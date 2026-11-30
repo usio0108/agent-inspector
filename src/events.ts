@@ -55,7 +55,8 @@ export interface ToolOutcome {
   files?: FileOperation[];
 }
 export type EventPayload =
-  | { type: 'session.updated'; model?: string; effort?: string; window?: number; status?: Status; turnId?: string }
+  | { type: 'session.updated'; model?: string; effort?: string; window?: number; status?: Status; turnId?: string;
+      title?: string; generatedTitle?: string; prompt?: string }
   | { type: 'usage.updated'; usage?: Usage; deltaId?: string; context?: number; window?: number; rates?: Rate[] }
   | { type: 'tool.started'; callId: string; input: ToolInput }
   | { type: 'tool.completed'; callId: string; outcome: ToolOutcome }

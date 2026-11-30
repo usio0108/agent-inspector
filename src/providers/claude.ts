@@ -1,5 +1,5 @@
 import { agentPreview, array, commandPreview, id, integer, localPath, number, row, safeLabel, time, workspaceFor } from '../boundary';
-import type { FileOperation, ToolInput, ToolOutcome } from '../events';
+import type { FileOperation, Rate, ToolInput, ToolOutcome } from '../events';
 import { effort, operation, resultText, status, toolName, usage } from './common';
 import type { Adapter } from './types';
 
@@ -8,6 +8,35 @@ const fileActions = new Map<string, FileOperation['action']>([
   ['Grep', 'SEARCH'], ['Glob', 'SEARCH'],
 ]);
 const activeProgress = new Set(['bash_progress', 'agent_progress', 'mcp_progress']);
+const rateWindows = new Map([['five_hour', 300], ['seven_day', 10080]]);
+
+function resetAt(seconds: unknown): number | undefined {
+  const value = number(seconds);
+  return value === undefined ? undefined : time(value * 1000);
+}
+
+/** Parses the `rate_limits` object Claude Code passes to a statusLine command. */
+export function statuslineRates(value: unknown): Rate[] | undefined {
+  const limits = row(value);
+  const rates = [...rateWindows].flatMap(([key, minutes]) => {
+    const item = row(limits[key]);
+    const used = number(item.used_percentage);
+    return used === undefined || used > 100 ? [] : [{ used, minutes, reset: resetAt(item.resets_at) }];
+  });
+  return rates.length ? rates : undefined;
+}
+
+function rejectedRate(value: unknown): Rate[] | undefined {
+  const limit = row(value);
+  const minutes = rateWindows.get(String(limit.rateLimitType));
+  return limit.status === 'rejected' && minutes ? [{ used: 100, minutes, reset: resetAt(limit.resetsAt) }] : undefined;
+}
+
+export function defaultClaudeWindow(model: string): number | undefined {
+  // shortcut: use documented defaults for known models, use a runtime window when the provider reports one.
+  if (/^claude-(?:opus-(?:5(?:-\d)?|4-[78])|sonnet-5(?:-\d)?|haiku-5-5)(?:-\d{8})?$/.test(model)) return 1_000_000;
+  if (/^claude-(?:(?:opus|sonnet|haiku)-4-5|haiku-3-5|opus-4-1)(?:-\d{8})?$/.test(model)) return 200_000;
+}
 
 function runtime(entrypoint: unknown) {
   if (entrypoint === 'cli') return 'CLI';
@@ -44,6 +73,10 @@ export const claude: Adapter = {
     const message = row(record.message);
     const cwd = record.cwd === undefined ? scope.cwd : localPath(record.cwd);
     if (!cwd || !workspaceFor([scope.workspace], cwd)) return;
+    if (!scope.child && (record.type === 'custom-title' || record.type === 'ai-title')) {
+      emit({ type: 'session.updated', title: agentPreview(record.customTitle), generatedTitle: agentPreview(record.aiTitle) }, 'Transcript', at);
+      return;
+    }
     if (record.type === 'progress' && at !== undefined) {
       const kind = row(record.data).type;
       if (typeof kind === 'string' && (activeProgress.has(kind) || kind === 'waiting_for_task')) {
@@ -57,9 +90,18 @@ export const claude: Adapter = {
       return;
     }
     if (record.type === 'assistant') {
-      emit({ type: 'session.updated', model: safeLabel(message.model), effort: effort(record.effort), window: number(record.contextWindow) }, 'Transcript', at);
+      const rejected = !scope.child && rejectedRate(record.quotaLimits ?? row(record.apiErrorParams).rate_limit_info);
+      if (rejected) emit({ type: 'usage.updated', rates: rejected }, 'Transcript', at);
       const deltaId = id(message.id);
-      if (deltaId && message.usage) emit({ type: 'usage.updated', usage: usage(message.usage), deltaId }, 'Transcript', at);
+      const finished = !scope.child && message.stop_reason === 'end_turn';
+      const model = safeLabel(message.model);
+      emit({ type: 'session.updated', model, effort: effort(record.effort), window: number(record.contextWindow),
+        status: finished ? 'Completed' : undefined, turnId: finished ? deltaId ?? 'finished:' + at : undefined }, 'Transcript', at);
+      if (deltaId && message.usage) {
+        const counts = usage(message.usage);
+        const context = model && counts.input !== undefined ? counts.input + (counts.cached ?? 0) + (counts.cacheWrite ?? 0) : undefined;
+        emit({ type: 'usage.updated', usage: counts, deltaId, context }, 'Transcript', at);
+      }
       for (const block of array(message.content)) {
         const value = row(block);
         const callId = id(value.id);
@@ -88,7 +130,17 @@ export const claude: Adapter = {
       return;
     }
     if (record.type !== 'user') return;
-    const blocks = array(message.content).map(row).filter(value => value.type === 'tool_result');
+    const content = array(message.content).map(row);
+    if (!scope.child && !record.isMeta && at !== undefined) {
+      const text = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : content;
+      const prompt = text.find(block => block.type === 'text' && typeof block.text === 'string' && block.text.trim() &&
+        !/^\s*(?:<local-command-|<command-|<system-reminder>)/.test(block.text))?.text;
+      if (prompt || content.some(block => block.type === 'image' || block.type === 'document')) {
+        emit({ type: 'session.updated', prompt: agentPreview(prompt), status: 'Running',
+          turnId: id(record.uuid) ?? 'prompt:' + at }, 'Transcript', at);
+      }
+    }
+    const blocks = content.filter(value => value.type === 'tool_result');
     for (const value of blocks) {
       const callId = id(value.tool_use_id);
       if (!callId) continue;

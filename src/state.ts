@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import type { Evidence, FileOperation, Identity, Rate, RuntimeEvent, SkillStage, Status, ToolInput, ToolOutcome, Usage } from './events';
 
 const history = 400;
-const freshness = 30_000;
+export const statusFreshness = 30_000;
 type Timed<T> = T & { at: number };
 interface Call {
   id: string;
@@ -53,7 +53,7 @@ export interface AgentUpdate {
   started?: number;
   at: number;
 }
-type Metrics = { model?: string; effort?: string; window?: number; context?: number; rates?: Rate[] };
+type Metrics = { model?: string; effort?: string; window?: number; context?: number; rates?: Rate[]; title?: string; generatedTitle?: string };
 type Stamp = { [K in keyof Metrics]?: Timed<{ value: NonNullable<Metrics[K]> }> };
 
 function put<K, V>(map: Map<K, V>, key: K, value: V, cap = history): void {
@@ -65,7 +65,17 @@ function put<K, V>(map: Map<K, V>, key: K, value: V, cap = history): void {
 }
 
 export function observedStatus(status: Status, at: number, now = Date.now()): Status {
-  return (status === 'Running' || status === 'Waiting') && (now - at > freshness || at - now > freshness) ? 'Unknown' : status;
+  return (status === 'Running' || status === 'Waiting') && (now - at > statusFreshness || at - now > statusFreshness) ? 'Unknown' : status;
+}
+
+export function sessionStatus(member: Projection, now: number, state = member.turn?.status ?? 'Unknown', at = member.turn?.at ?? 0): Status {
+  if (member.identity.child && terminal(state)) return state;
+  const since = Math.max(at, member.turn?.at ?? 0);
+  for (const { start, end } of member.calls.values()) {
+    if (!start || end || (start.name !== 'AskUserQuestion' && start.name !== 'request_user_input')) continue;
+    if (start.at >= since && observedStatus('Waiting', start.at, now) === 'Waiting') return 'Waiting';
+  }
+  return observedStatus(state, member.identity.child ? at : Math.max(at, member.updated), now);
 }
 
 export function terminal(status: Status): boolean {
@@ -85,6 +95,7 @@ export class Projection {
   private readonly usageFields = new Set<keyof Usage>();
   private readonly stamp: Stamp = {};
   private aggregate?: Timed<Usage>;
+  private firstPrompt?: Timed<{ value: string }>;
   updated: number;
 
   constructor(readonly identity: Identity) {
@@ -94,6 +105,10 @@ export class Projection {
   get metrics(): Metrics {
     return { model: this.stamp.model?.value, effort: this.stamp.effort?.value, window: this.stamp.window?.value,
       context: this.stamp.context?.value, rates: this.stamp.rates?.value };
+  }
+
+  get title(): string | undefined {
+    return this.stamp.title?.value ?? this.stamp.generatedTitle?.value ?? this.firstPrompt?.value;
   }
 
   get usage(): Usage {
@@ -112,6 +127,11 @@ export class Projection {
     }
   }
 
+  /** Sets account quota from outside the transcript without marking the session as recently updated. */
+  quota(rates: Rate[], at: number): void {
+    this.metric('rates', rates, at);
+  }
+
   apply(event: RuntimeEvent, clearBefore = 0): void {
     if (this.seen.has(event.id)) return;
     put(this.seen, event.id, true, 2048);
@@ -122,6 +142,9 @@ export class Projection {
         this.metric('model', event.model, at);
         this.metric('effort', event.effort, at);
         this.metric('window', event.window, at);
+        this.metric('title', event.title, at);
+        this.metric('generatedTitle', event.generatedTitle, at);
+        if (event.prompt && (!this.firstPrompt || at < this.firstPrompt.at)) this.firstPrompt = { value: event.prompt, at };
         if (event.status) {
           const key = event.turnId ?? '';
           const prior = this.turns.get(key);
@@ -305,6 +328,7 @@ export class Projection {
 export interface Session {
   key: string;
   root: Projection;
+  title?: string;
   members: Projection[];
   agents: AgentUpdate[];
 }
@@ -361,7 +385,7 @@ export function sessions(projections: Iterable<Projection>): Session[] {
           at: prior?.status ? prior.at : member.turn?.at ?? member.updated });
       }
       agents.delete(root.identity.agentId);
-      all.push({ key: scope + ':' + root.identity.sessionId, root, members, agents: [...agents.values()] });
+      all.push({ key: scope + ':' + root.identity.sessionId, root, title: root.title, members, agents: [...agents.values()] });
     }
   }
   return all.sort((a, b) => (b.root.identity.started ?? 0) - (a.root.identity.started ?? 0) || a.key.localeCompare(b.key));

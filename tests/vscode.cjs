@@ -76,19 +76,17 @@ async function connectRenderer() {
 }
 
 exports.run = async () => {
-  let windowScope;
   let detected = [];
   let sidebar;
   let liveCollector;
   let renderer;
   const originalUpdate = Sidebar.prototype.update;
-  const originalVisible = WindowSessions.prototype.visible;
+  const originalIncluded = WindowSessions.prototype.included;
   const originalStart = Collector.prototype.start;
   Sidebar.prototype.update = function (...args) { sidebar = this; return originalUpdate.apply(this, args); };
-  WindowSessions.prototype.visible = function (sessions) {
-    windowScope = this;
+  WindowSessions.prototype.included = function (sessions, now) {
     detected = sessions;
-    return originalVisible.call(this, sessions);
+    return originalIncluded.call(this, sessions, now);
   };
   Collector.prototype.start = function (...args) { liveCollector = this; return originalStart.apply(this, args); };
   try {
@@ -106,34 +104,53 @@ exports.run = async () => {
     await vscode.commands.executeCommand('agentInspector.overview.focus');
     await until(() => detected.length === 3 && sidebar?.view?.webview, 'Expected three sessions from the fixture workspace');
     assert.match(sidebar.view.webview.html, /default-src 'none'/);
-    assert.match(sidebar.content.html, /Choose sessions/);
-    assert.doesNotMatch(sidebar.content.html, /fixture-codex|fixture-claude|fixture-other-window/);
+    assert.match(sidebar.content.html, /class="card selected"[^]*?<h2[^>]*>Inspect the example project<\/h2>/);
+    assert.match(sidebar.content.html, /Load the example skill/);
+    assert.match(sidebar.content.html, /fixture-other-window[^]*?data-action="add-session"/);
+    assert.equal((sidebar.content.html.match(/<article class="card/g) ?? []).length, 2);
+    assert.match(sidebar.content.html, /5-hour quota used/);
+    const settings = vscode.workspace.getConfiguration('agentInspector');
+    try {
+      await settings.update('quotaDisplay', 'remaining', vscode.ConfigurationTarget.Workspace);
+      await until(() => sidebar.content.html.includes('5-hour quota remaining'), 'Quota settings did not update the sidebar');
+    } finally {
+      await settings.update('quotaDisplay', undefined, vscode.ConfigurationTarget.Workspace);
+    }
+    await until(() => sidebar.content.html.includes('5-hour quota used'), 'Default quota display did not return');
 
     let panel;
     if (process.env.INSPECTOR_SCREENSHOT) {
       renderer = await connectRenderer();
       panel = await until(() => renderer.panel(), 'Agent sidebar renderer not available');
-      const picking = vscode.commands.executeCommand('agentInspector.bind');
-      await until(() => renderer.evaluate("document.querySelector('.quick-input-list')?.innerText.includes('fixture-other-window')"), 'Native session picker did not open');
-      const selected = await renderer.evaluate("(() => {const rows=[...document.querySelectorAll('.quick-input-list .monaco-list-row')]; let count=0; for(const row of rows){if(/fixture-(codex|claude)/.test(row.innerText)){const check=row.querySelector('[role=checkbox]'); if(check){check.click();count++}}} return count})()");
-      assert.equal(selected, 2);
-      await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
-      await picking;
-    } else {
-      windowScope.replace(detected.filter(s => s.root.identity.sessionId !== 'another-window').map(s => s.key), detected);
-      liveCollector.refresh();
+      const narrow = await until(() => panel(`
+        const card = panel.querySelector('.card.selected');
+        if (!card) return false;
+        panel.style.maxWidth = '200px';
+        const bounds = panel.getBoundingClientRect();
+        const cardBounds = card.getBoundingClientRect();
+        return { width: panel.clientWidth, fits: panel.scrollWidth === panel.clientWidth,
+          flush: bounds.left === 0 && cardBounds.left === bounds.left + 4 && cardBounds.right === bounds.right - 4,
+          usageFirst: card.querySelector('h3').getBoundingClientRect().top < card.querySelector('progress[aria-label="Context"]').getBoundingClientRect().top };
+      `), 'Session card did not render');
+      assert(narrow.width <= 200 && narrow.fits && narrow.flush && narrow.usageFirst);
     }
-    await until(() => sidebar.content.html.includes('fixture-claude') && sidebar.content.html.includes('fixture-codex'),
-      'Chosen sessions did not appear');
-    assert.doesNotMatch(sidebar.content.html, /fixture-other-window/);
-    assert.match(sidebar.content.html, /class="card selected"[^]*?<h2>fixture-claude<\/h2>/);
     const codex = detected.find(s => s.root.identity.sessionId === 'codex-root');
+    const claude = detected.find(s => s.root.identity.sessionId === 'claude-root');
+    const other = detected.find(s => s.root.identity.sessionId === 'another-window');
     if (panel) {
-      await until(() => panel("const candidate=[...panel.querySelectorAll('.session-row')].find(e=>e.querySelector('h2')?.textContent==='fixture-codex'); if(!candidate)return false; candidate.closest('.provider').open=true; candidate.open=true; candidate.querySelector('button[data-action=active]').click(); return true"),
-        'Second provider session did not render');
-    } else sidebar.action('active', sessionKey(codex));
-    await until(() => sidebar.content.html.includes('class="card selected"><header class="card-header"><div class="heading"><h2>fixture-codex'),
-      'Manual session switch failed');
+      await until(() => panel("const add=panel.querySelector('.overview-add'); if(!add)return false; add.open=true; add.querySelector('button[data-action=add-session]').click(); return true"), 'Add button did not render');
+    } else sidebar.action('add-session', sessionKey(other));
+    await until(() => (sidebar.content.html.match(/<article class="card/g) ?? []).length === 3, 'Added session card did not appear');
+    if (panel) {
+      await until(() => panel("const button=panel.querySelector('button[data-action=remove-session][data-key=\"" + sessionKey(other) + "\"]'); if(!button)return false; button.click(); return true"), 'Remove button did not render');
+    } else sidebar.action('remove-session', sessionKey(other));
+    await until(() => (sidebar.content.html.match(/<article class="card/g) ?? []).length === 2, 'Removed session card stayed visible');
+    if (panel) {
+      await until(() => panel("const candidate=[...panel.querySelectorAll('.card')].find(e=>e.querySelector('h2')?.textContent==='Load the example skill'); if(!candidate)return false; candidate.querySelector('button[data-action=active]').click(); return true"),
+        'Claude session did not render');
+    } else sidebar.action('active', sessionKey(claude));
+    await until(() => /class="card selected"[^]*?<h2[^>]*>Load the example skill<\/h2>/.test(sidebar.content.html), 'Manual session switch failed');
+    sidebar.action('active', sessionKey(codex));
 
     const live = Date.now();
     await fs.appendFile(log, line([
@@ -152,10 +169,10 @@ exports.run = async () => {
     await until(() => [...sidebar.content.targets.values()].some(file => file.path.endsWith('sample.txt')), 'Recent child file did not render');
     let tokenKey;
     if (panel) {
-      const fileReady = await until(() => panel("const agent=[...panel.querySelectorAll('.agent-branch > details')].find(e=>e.firstElementChild.textContent.includes('Explorer')); if(!agent)return false; agent.open=true; const activity=[...agent.querySelectorAll('.minor')].find(e=>e.firstElementChild.textContent==='Active'); if(!activity)return false; activity.open=true; const file=[...activity.querySelectorAll('button[data-action=open]')].find(e=>e.textContent==='sample.txt'); if(!file)return false; file.click(); return true"),
+      const fileReady = await until(() => panel("const agent=[...panel.querySelectorAll('.agent-branch > details')].find(e=>e.firstElementChild.textContent.includes('Explorer')); if(!agent)return false; agent.open=true; const file=agent.querySelector('.item-body > .activity-row button[data-action=open]'); if(file?.textContent!=='sample.txt')return false; file.click(); return true"),
         'Could not open the recent file from the webview');
       assert(fileReady);
-      tokenKey = await panel("const item=[...panel.querySelectorAll('.card.selected .card-details > details')].find(e=>e.firstElementChild.textContent==='Tokens'); if(item.open)return false; item.open=true; return item.dataset.key");
+      tokenKey = await panel("const item=panel.querySelector('.card.selected .tokens'); if(item.open)return false; item.open=true; return item.dataset.key");
       assert(tokenKey, 'Token details must start collapsed');
     } else {
       const target = [...sidebar.content.targets].find(([, file]) => file.path.endsWith('sample.txt'));
@@ -175,7 +192,7 @@ exports.run = async () => {
     if (panel) {
       await until(() => panel("return [...panel.querySelectorAll('details[data-key]')].some(e=>e.dataset.key===" + JSON.stringify(tokenKey) + " && e.open) && !!panel.querySelector('.card.selected .dot.waiting')"),
         'Tokens disclosure did not survive an automatic update');
-      await panel("for(const e of panel.querySelectorAll('.card.selected .card-details > details, .agent-branch > details')) e.open=false; return true");
+      await panel("for(const e of panel.querySelectorAll('.card.selected .tokens, .card.selected .card-details > details, .agent-branch > details')) e.open=false; return true");
       const size = await renderer.request('Page.getLayoutMetrics');
       const { clientWidth, clientHeight } = size.cssVisualViewport;
       const capture = await renderer.request('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0,
@@ -191,6 +208,9 @@ exports.run = async () => {
         throw new Error(error.message + ': ' + JSON.stringify(expired), { cause: error });
       }
     }
+    await fs.appendFile(log, line([event(Date.now(), 'task_complete', { turn_id: 'live-turn' })]));
+    await until(() => /class="card selected"[^]*?<h2[^>]*>Inspect the example project<\/h2>[^]*?<span>Standby<\/span>/.test(sidebar.content.html),
+      'Codex session disappeared when its turn moved to standby');
     require('../dist/extension').deactivate();
     assert(liveCollector.stopped);
     assert.equal(liveCollector.watchers.size, 0);
@@ -199,7 +219,7 @@ exports.run = async () => {
   } finally {
     renderer?.close();
     Sidebar.prototype.update = originalUpdate;
-    WindowSessions.prototype.visible = originalVisible;
+    WindowSessions.prototype.included = originalIncluded;
     Collector.prototype.start = originalStart;
   }
 };

@@ -89,8 +89,8 @@ test('shows verified changes and classifies skills without counting reads as inv
   assert.match(skill.path, /SKILL\.md$/);
 });
 
-test('retains independent context and quota metrics and deduplicates Claude message usage', async t => {
-  const { collector } = await fixture(t);
+test('keeps quota separate from context and estimates Claude context from the latest input', async t => {
+  const { collector, claudePath, workspace, at } = await fixture(t);
   const codex = collector.snapshot().find(session => session.root.identity.provider === 'Codex').root;
   assert.equal(codex.metrics.context, 20000);
   assert.equal(codex.metrics.window, 260000);
@@ -100,7 +100,48 @@ test('retains independent context and quota metrics and deduplicates Claude mess
   assert.equal(claude.usage.input, 20);
   assert.equal(claude.usage.output, 80);
   assert.equal(claude.usage.cached, 14);
+  assert.equal(claude.metrics.context, 39);
   assert.equal(claude.metrics.rates, undefined);
+  await fs.appendFile(claudePath, line([
+    claudeRow(workspace, 'claude-root', at, 'assistant', { message: { id: 'recent', model: 'claude-opus-5-5',
+      usage: { input_tokens: 20_000, cache_read_input_tokens: 200_000, cache_creation_input_tokens: 30_000 } } }),
+    claudeRow(workspace, 'claude-root', at + 1, 'assistant', { message: { id: 'recent', usage: { output_tokens: 100 } } }),
+  ]));
+  await collector.scanNow();
+  const session = collector.snapshot().find(s => s.root.identity.provider === 'Claude Code');
+  assert.equal(session.root.metrics.context, 250_000);
+  assert.match(buildSidebar([session], session.key, '', at).html, /Context<\/span><strong>25%<\/strong>.*<span class="metric-note">250k\/1M<\/span>/);
+});
+
+test('reads Claude quota from the statusLine file and from a rejected request, without reading credentials', async t => {
+  const { collector, claudePath, workspace, logs, at } = await fixture(t);
+  const claudeSession = () => collector.snapshot().find(s => s.root.identity.provider === 'Claude Code');
+  const updatedBefore = claudeSession().root.updated;
+  const resets = Math.floor(at / 1000) + 3600;
+  const statusline = path.join(path.dirname(logs.claude), 'agent-inspector-statusline.json');
+  await fs.writeFile(statusline, '{"rate_limits":{"five_hour":{"used_perc');
+  await collector.scanNow();
+  assert.equal(claudeSession().root.metrics.rates, undefined);
+  await fs.writeFile(statusline, JSON.stringify({ session_id: 'other', rate_limits: {
+    five_hour: { used_percentage: 42, resets_at: resets }, seven_day: { used_percentage: 7, resets_at: resets + 86400 } } }));
+  await collector.scanNow();
+  const session = claudeSession();
+  assert.deepEqual(session.root.metrics.rates.map(rate => [rate.minutes, rate.used]), [[300, 42], [10080, 7]]);
+  assert.equal(session.root.updated, updatedBefore);
+  const html = buildSidebar([session], session.key, '', at).html;
+  assert.match(html, /5-hour quota used<\/span><strong>42%<\/strong>/);
+
+  const later = Date.now() + 60_000;
+  await fs.appendFile(claudePath, line([
+    claudeRow(workspace, 'claude-root', later, 'assistant', { message: { id: 'named', model: 'claude-opus-5-5' } }),
+    claudeRow(workspace, 'claude-root', later + 1, 'assistant', {
+      message: { id: 'limited', model: '<synthetic>', content: [{ type: 'text', text: "You've hit your 5-hour limit" }] },
+      quotaLimits: { status: 'rejected', resetsAt: resets, rateLimitType: 'five_hour' } }),
+  ]));
+  await collector.scanNow();
+  const limited = claudeSession();
+  assert.deepEqual(limited.root.metrics.rates, [{ used: 100, minutes: 300, reset: resets * 1000 }]);
+  assert.match(buildSidebar([limited], limited.key, '', at).html, /<span title="claude-opus-5-5">opus-5-5<\/span>/);
 });
 
 test('detects partial writes, rotation, clearing and restart without changing logs', async t => {
@@ -141,6 +182,35 @@ test('validates paths, redacts command values and escapes markup', () => {
   assert.equal(commandPreview('npm run build --password=fixture-secret'), 'npm run build …');
   assert.equal(commandPreview('very-private-command'), '[command withheld]');
   assert.equal(escapeHtml('<img src="x">&'), '&lt;img src=&quot;x&quot;&gt;&amp;');
+});
+
+test('lists running sessions first, oldest first unless dragged, then the saved order', () => {
+  const now = Date.now();
+  const make = key => {
+    const scope = { provider: 'Codex', runtime: 'CLI', sessionId: key, agentId: key, cwd: '.', workspace: '.', child: false };
+    return { key, root: new Projection(scope), members: [], agents: [] };
+  };
+  const status = (session, status, at) => session.root.apply({ id: status + at, at, scope: session.root.identity,
+    evidence: 'Transcript', type: 'session.updated', turnId: 't' + at, status });
+  const [a, b, c] = ['a', 'b', 'c'].map(make);
+  for (const session of [a, b, c]) status(session, 'Completed', now - 1000);
+  const window = new WindowSessions();
+  const keys = at => window.ordered([a, b, c], undefined, at).map(session => session.key);
+  assert.deepEqual(keys(now), ['a', 'b', 'c']);
+  status(c, 'Running', now + 1);
+  assert.deepEqual(keys(now + 1), ['c', 'a', 'b']);
+  status(a, 'Running', now + 2);
+  assert.deepEqual(keys(now + 2), ['c', 'a', 'b']);
+  assert.equal(window.move('a', 'c', false, [a, b, c], now + 2), true);
+  assert.deepEqual(keys(now + 2), ['a', 'c', 'b']);
+  status(b, 'Running', now + 3);
+  assert.deepEqual(keys(now + 3), ['a', 'c', 'b']);
+  status(a, 'Completed', now + 4);
+  assert.deepEqual(keys(now + 4), ['c', 'b', 'a']);
+  status(a, 'Running', now + 5);
+  assert.deepEqual(keys(now + 5), ['c', 'b', 'a']);
+  for (const [session, at] of [[a, now + 6], [b, now + 6], [c, now + 6]]) status(session, 'Completed', at);
+  assert.deepEqual(keys(now + 7), ['a', 'b', 'c']);
 });
 
 test('deduplicates events and keeps a completed turn when its start arrives later', () => {
@@ -220,31 +290,131 @@ test('keeps sparse model settings when replaying a long Codex log tail', async t
   assert(!projection.calls.has('old-request'));
 });
 
-test('groups only sessions chosen in this window and defaults to the earliest selected session', async t => {
-  const { collector } = await fixture(t);
+test('keeps manually added sessions alongside live and standby sessions', async t => {
+  const { collector, codexPath, workspace, at } = await fixture(t);
   const found = collector.snapshot();
   const codex = found.find(session => session.root.identity.provider === 'Codex');
   const claude = found.find(session => session.root.identity.provider === 'Claude Code');
   const other = new WindowSessions();
   const window = new WindowSessions();
-  assert.deepEqual(window.visible(found), []);
-  window.replace([codex.key, claude.key], found);
-  assert.equal(window.activeKey(found), claude.key);
+  const active = () => window.activeKey(window.visible(found, at), at);
+  assert.deepEqual(window.visible(found, at).map(s => s.key), [codex.key, claude.key]);
+  assert.equal(active(), codex.key);
+  assert.deepEqual(other.visible(found, at + 31_000).map(s => s.key), [codex.key, claude.key]);
   assert.equal(window.select(codex.key, found), true);
-  assert.equal(window.activeKey(found), codex.key);
+  assert.equal(active(), codex.key);
   window.provider = 'Claude Code';
-  assert.equal(window.activeKey(found), claude.key);
+  assert.equal(active(), claude.key);
   assert.equal(window.select(codex.key, found), false);
   assert.deepEqual(window.visible(found).map(s => s.key), [claude.key]);
-  assert.deepEqual(other.visible(found), []);
   window.provider = undefined;
-  assert.equal(window.activeKey(found), codex.key);
-  window.replace([claude.key], found);
-  const panel = buildSidebar(window.visible(found), window.activeKey(found), 'Select sessions');
-  assert.match(panel.html, /class="card selected".*fixture-claude/);
-  assert.doesNotMatch(panel.html, /fixture-codex/);
+  assert.equal(active(), codex.key);
+  await fs.writeFile(path.join(path.dirname(codexPath), 'rollout-older-standby.jsonl'), line([
+    codexMeta(workspace, 'older-standby', at - 100_000),
+    event(at - 99_000, 'task_complete', { turn_id: 'older-turn' }),
+  ]));
+  await fs.appendFile(codexPath, line([event(at + 1, 'task_complete', { turn_id: 'turn-root' })]));
+  await collector.scanNow();
+  window.detect();
+  const detected = collector.snapshot();
+  assert.equal(detected.length, 3);
+  const visible = window.visible(detected, at + 2);
+  assert.deepEqual(visible.map(s => s.key), [codex.key, claude.key]);
+  assert.equal(window.activeKey(visible, at + 2), claude.key);
+  const older = detected.find(s => s.root.identity.sessionId === 'older-standby');
+  const initial = buildSidebar(visible, claude.key, '', at + 2, 'used', detected).html;
+  assert.match(initial, /class="overview" open><summary[^>]*><span>Overview<\/span><\/summary>.*data-action="remove-session".*class="overview-add"><summary[^>]*>Other sessions<\/summary>/);
+  assert.match(initial, /class="sessions" open><summary[^>]*><span>Session<\/span><span class="row-meta" aria-label="2 sessions">2<\/span>/);
+  const overview = initial.slice(0, initial.indexOf('data-key="sessions"'));
+  assert.match(overview, /class="dot standby"[^>]*aria-label="Standby"/);
+  assert.doesNotMatch(overview, /<span>(Standby|Running)<\/span>/);
+  assert.doesNotMatch(initial, /class="provider"/);
+  window.provider = 'Claude Code';
+  const filtered = buildSidebar(window.visible(detected, at + 2), claude.key, '', at + 2, 'used', window.candidates(detected)).html;
+  assert.match(filtered, /<span>Session<\/span><span class="row-meta" aria-label="1 session">1<\/span>/);
+  assert.doesNotMatch(filtered, /Inspect the example project/);
+  window.provider = undefined;
+  assert.match(initial, /class="overview-context"[^>]*>ctx —\/260k<\/span>.*?data-action="add-session"/);
+  window.setAdded([older.key]);
+  const withAdded = window.visible(detected, at + 2);
+  assert.equal(withAdded.length, 3);
+  assert.equal(window.activeKey(withAdded, at + 2), claude.key);
+  const panel = buildSidebar(withAdded, claude.key, '', at + 2, 'used', detected);
+  assert.doesNotMatch(panel.html, /overview-model|overview-context|class="session-row"/);
+  assert.equal((panel.html.match(/data-action="remove-session"/g) ?? []).length, 3);
+  assert.equal((panel.html.match(/<article class="card/g) ?? []).length, 3);
+  window.remove(older.key);
+  assert.deepEqual(window.visible(detected, at + 2), visible);
+  window.remove(codex.key);
+  assert.deepEqual(window.visible(detected, at + 2), [claude]);
+  window.setAdded([codex.key]);
+  assert.deepEqual(window.visible(detected, at + 2), visible);
+  assert.deepEqual(window.ordered(visible, claude.key), [claude, codex]);
+  assert.deepEqual(window.ordered([...visible].reverse(), codex.key), [claude, codex]);
+  assert.equal(window.move(codex.key, claude.key, false, detected, at + 2), true);
+  const idleAt = at + 60_000;
+  // While Claude is running it stays first; the saved order applies again once it stops.
+  assert.deepEqual(window.ordered(visible, claude.key, at + 2), [claude, codex]);
+  const reordered = window.ordered(visible, claude.key, idleAt);
+  assert.deepEqual(reordered, [codex, claude]);
+  const reorderedHtml = buildSidebar(reordered, claude.key, '', at + 2, 'used', detected).html;
+  assert.match(reorderedHtml, /Reorder Inspect the example project.*Reorder Load the example skill/);
+  assert.match(reorderedHtml, /<h2[^>]*>Inspect the example project<\/h2>.*<h2[^>]*>Load the example skill<\/h2>/);
+  window.provider = 'Codex';
+  assert.equal(window.move(codex.key, claude.key, true, detected, at + 2), false);
+  window.provider = undefined;
+  assert.deepEqual(window.ordered(visible, claude.key, idleAt), reordered);
+  assert.equal(window.move(codex.key, claude.key, true, detected, at + 2), true);
+  assert.deepEqual(window.ordered(visible, codex.key, idleAt), [claude, codex]);
+  const restarted = new WindowSessions();
+  const idle = restarted.visible(detected, at + 60_000);
+  assert.equal(restarted.activeKey(idle, at + 60_000), codex.key);
+  assert.match(buildSidebar(idle, codex.key, '', at + 60_000).html, /<h2[^>]*>Inspect the example project<\/h2>.*<span>Standby<\/span>/);
 });
 
+test('uses provider titles and prompt previews before the model, with usage above context', async t => {
+  const { collector, claudePath, logs, workspace, at } = await fixture(t);
+  const titleFor = provider => collector.snapshot().find(s => s.root.identity.provider === provider).title;
+  assert.equal(titleFor('Codex'), 'Inspect the example project');
+  assert.equal(titleFor('Claude Code'), 'Load the example skill');
+  const index = path.join(path.dirname(logs.codex), 'session_index.jsonl');
+  await fs.writeFile(index, line([{ id: 'codex-root', thread_name: 'Inspect <project>' }]));
+  await fs.appendFile(claudePath, line([
+    claudeRow(workspace, 'claude-root', at, 'custom-title', { customTitle: 'Example skill review' }),
+    claudeRow(workspace, 'claude-root', at + 1, 'ai-title', { aiTitle: 'Generated summary' }),
+  ]));
+  await collector.scanNow();
+  assert.equal(titleFor('Claude Code'), 'Example skill review');
+  const codex = collector.snapshot().find(s => s.root.identity.provider === 'Codex');
+  const { html } = buildSidebar([codex], codex.key, '', at);
+  assert.match(html, /class="session-card" open><summary[^>]*><h2[^>]*>Inspect &lt;project&gt;<\/h2><\/summary><header><p class="model"><span[^>]*>fixture-codex<\/span> \/ <span class="effort">high<\/span><\/p>/);
+  assert.match(html, /<h3>Usage<\/h3>.*5-hour quota used.*Tokens.*Context/);
+  assert.match(html, /aria-label="5-hour quota used" max="100" value="25"/);
+  assert.match(html, /Context<\/span><strong>8%<\/strong>/);
+  assert.match(buildSidebar([], undefined, '', at, 'used', [codex]).html, /ctx 8% 20k\/260k/);
+  const remaining = buildSidebar([codex], codex.key, '', at, 'remaining').html;
+  assert.match(remaining, /aria-label="5-hour quota remaining" max="100" value="75"/);
+  await fs.appendFile(index, line([{ id: 'codex-root', thread_name: 'access token: hidden' }]));
+  await collector.scanNow();
+  assert.equal(titleFor('Codex'), 'Inspect the example project');
+});
+
+test('colors quota and context bars by consumption', async t => {
+  const { collector, codexPath, at } = await fixture(t);
+  const render = async (context, time) => {
+    await fs.appendFile(codexPath, line([event(time, 'token_count', { info: { model_context_window: 1000, last_token_usage: { input_tokens: context } },
+      rate_limits: { primary: { used_percent: 61, window_minutes: 300 }, secondary: { used_percent: 90, window_minutes: 10080 } } })]));
+    await collector.scanNow();
+    const codex = collector.snapshot().find(s => s.root.identity.provider === 'Codex');
+    return buildSidebar([codex], codex.key, '', time, 'remaining').html;
+  };
+  const sixty = await render(600, at);
+  assert.match(sixty, /class="" aria-label="Context" max="100" value="60"/);
+  assert.match(sixty, /class="warning" aria-label="5-hour quota remaining" max="100" value="39"/);
+  assert.match(sixty, /class="critical" aria-label="Weekly quota remaining" max="100" value="10"/);
+  assert.match(await render(610, at + 1), /class="warning" aria-label="Context"/);
+  assert.match(await render(900, at + 2), /class="critical" aria-label="Context"/);
+});
 test('shows delegated details, live actions and terminal rows for ten seconds', async t => {
   const { collector, codexPath, workspace } = await fixture(t);
   const now = Date.now();
@@ -257,7 +427,7 @@ test('shows delegated details, live actions and terminal rows for ten seconds', 
   await fs.appendFile(codexPath, line([
     start(now, 'waiting', 'request_user_input', {}),
     event(now + 1, 'collab_agent_spawn_end', { sender_thread_id: 'codex-root', new_thread_id: 'closing-agent',
-      new_agent_role: 'Reviewer', status: 'running', prompt: 'Review the example' }),
+      new_agent_role: 'Reviewer', reasoning_effort: 'low', status: 'running', prompt: 'Review the example' }),
     event(now + 2, 'collab_waiting_end', { statuses: { 'closing-agent': { completed: 'Review finished' } } }),
   ]));
   await collector.scanNow();
@@ -268,8 +438,12 @@ test('shows delegated details, live actions and terminal rows for ten seconds', 
   assert.match(panel.html, /Working directory/);
   assert.doesNotMatch(panel.html, /Exit code/);
   assert.match(panel.html, /Review the example/);
+  assert.match(panel.html, /Reviewer<\/span> \/ <span class="effort">low<\/span>/);
   assert.match(panel.html, /Review finished/);
   assert.match(panel.html, /data-action="open"[^>]+sample\.txt/);
+  assert.match(panel.html, /class="item-body"><div class="activity-row"[^>]*><button/);
+  assert.equal((panel.html.match(/class="activity-row"/g) ?? []).length, 1);
+  assert.doesNotMatch(panel.html, />Active<\/summary>/);
   assert([...panel.targets.values()].some(file => file.path.endsWith('sample.txt')));
   assert.equal(visibleUntil('Completed', now, now + 9999), true);
   assert.equal(visibleUntil('Failed', now, now + 10000), false);
@@ -278,6 +452,10 @@ test('shows delegated details, live actions and terminal rows for ten seconds', 
   const expired = buildSidebar(snapshot, snapshot[0].key, '', now + 10002);
   assert.doesNotMatch(expired.html, /Review finished|Reviewer|sample\.txt|npm run build/);
   assert.match(expired.html, /npm run test/);
+  const idle = buildSidebar(snapshot, snapshot[0].key, '', now + 60_000);
+  assert.match(idle.html, /<section class="activity-section"><h3>Background tasks<\/h3><div data-empty-group><\/div><\/section>/);
+  assert.match(idle.html, /<section class="activity-section"><h3>Subagents<\/h3><div class="agents" data-empty-group><\/div><\/section>/);
+  assert.match(idle.html, /<h3>Subagents<\/h3>.*<h3>Background tasks<\/h3>/);
 });
 
 test('limits delegated text and withholds known credential patterns', () => {
@@ -294,7 +472,7 @@ test('shows a Claude activity status only when a matching provider record suppor
     const snapshot = collector.snapshot().filter(session => session.root.identity.provider === 'Claude Code');
     return buildSidebar(snapshot, snapshot[0].key, '', now + 9).html;
   };
-  assert.match(observe(), /dot unknown/);
+  assert.match(observe(), /dot running/);
   await fs.appendFile(claudePath, line([claudeRow(workspace, 'claude-root', now, 'progress', { data: { type: 'bash_progress' } })]));
   await collector.scanNow();
   assert.match(observe(), /dot running/);

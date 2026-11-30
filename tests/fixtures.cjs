@@ -39,6 +39,7 @@ async function setup(base, at = Date.now()) {
     codexMeta(workspace, 'codex-root', at - 4000),
     { timestamp: iso(at - 3800), type: 'turn_context', payload: { model: 'fixture-codex', effort: 'high' } },
     event(at - 3700, 'task_started', { turn_id: 'turn-root', model_context_window: 260000 }),
+    event(at - 3690, 'item_completed', { item: { type: 'UserMessage', content: [{ type: 'text', text: 'Inspect the example project' }] } }),
     event(at - 3600, 'token_count', { info: { model_context_window: 260000, total_token_usage: { input_tokens: 40000, output_tokens: 1000, cached_input_tokens: 1200 },
       last_token_usage: { input_tokens: 19000, output_tokens: 1000 } }, rate_limits: { primary: { used_percent: 25, window_minutes: 300 }, secondary: { used_percent: 40, window_minutes: 10080 } } }),
     end(at - 2490, 'test', 'Chunk ID: example\nWall time: 0.1 seconds\nProcess running with session ID 1234\nOutput:\nraw fixture secret'),
@@ -58,7 +59,10 @@ async function setup(base, at = Date.now()) {
     event(at - 1400, 'collab_agent_spawn_end', { sender_thread_id: 'codex-root', new_thread_id: 'child', new_agent_role: 'Explorer', status: 'running' }),
   ];
   const claudeRows = [
-    claudeRow(workspace, 'claude-root', at - 4500, 'user', { entrypoint: 'cli', message: { content: 'fixture only' } }),
+    claudeRow(workspace, 'claude-root', at - 4500, 'user', { entrypoint: 'cli', message: { content: [
+      { type: 'text', text: '<system-reminder>Fixture instructions</system-reminder>' },
+      { type: 'text', text: 'Load the example skill' },
+    ] } }),
     claudeRow(workspace, 'claude-root', at - 3600, 'assistant', { message: { id: 'response-one', model: 'fixture-claude',
       usage: { input_tokens: 20, output_tokens: 70, cache_read_input_tokens: 14, cache_creation_input_tokens: 5 }, content: [
         use('read-skill', 'Read', { file_path: skill }),

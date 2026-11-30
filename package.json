@@ -1,7 +1,7 @@
 {
   "name": "agent-inspector",
   "displayName": "Agent Inspector",
-  "description": "See what your coding agents are actually doing.",
+  "description": "Monitor local Codex and Claude Code sessions, context, quotas, subagents, and background tasks in VS Code.",
   "version": "0.1.0",
   "publisher": "neil",
   "license": "MIT",
@@ -15,6 +15,7 @@
   "categories": [
     "Other"
   ],
+  "keywords": ["codex", "claude code", "context window", "subagents"],
   "main": "./dist/extension.js",
   "extensionKind": [
     "workspace"
@@ -34,7 +35,7 @@
     "test": "npm run build && node --test tests/*.test.cjs",
     "test:e2e": "npm run build && node tests/run-e2e.cjs",
     "bench": "npm run build && node --expose-gc tests/benchmark.cjs",
-    "package": "vsce package --no-dependencies --no-rewrite-relative-links",
+    "package": "vsce package --no-dependencies",
     "vscode:prepublish": "npm run build"
   },
   "contributes": {
@@ -60,9 +61,14 @@
     "commands": [
       {
         "command": "agentInspector.bind",
-        "title": "Choose Sessions for This Window",
+        "title": "Add Sessions to Dashboard",
         "category": "Agent Inspector",
         "icon": "$(add)"
+      },
+      {
+        "command": "agentInspector.detect",
+        "title": "Reset Dashboard Sessions",
+        "category": "Agent Inspector"
       },
       {
         "command": "agentInspector.session",
@@ -80,16 +86,6 @@
     "menus": {
       "view/title": [
         {
-          "command": "agentInspector.bind",
-          "when": "view == agentInspector.overview",
-          "group": "navigation@0"
-        },
-        {
-          "command": "agentInspector.session",
-          "when": "view == agentInspector.overview",
-          "group": "navigation@1"
-        },
-        {
           "command": "agentInspector.provider",
           "when": "view == agentInspector.overview",
           "group": "navigation@2"
@@ -99,6 +95,13 @@
     "configuration": {
       "title": "Agent Inspector",
       "properties": {
+        "agentInspector.quotaDisplay": {
+          "type": "string",
+          "enum": ["used", "remaining"],
+          "enumDescriptions": ["Show the percentage of the account quota used.", "Show the percentage of the account quota remaining."],
+          "default": "used",
+          "description": "Controls how the sidebar displays account quota."
+        },
         "agentInspector.enabled": {
           "type": "boolean",
           "default": true,

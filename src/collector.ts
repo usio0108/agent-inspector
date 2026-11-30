@@ -1,19 +1,22 @@
 import { watch, type FSWatcher, type Stats } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import * as path from 'node:path';
-import { inside, id, json, row, time } from './boundary';
-import type { Evidence, EventPayload, Provider, RuntimeEvent } from './events';
+import { agentPreview, inside, id, json, row, time } from './boundary';
+import type { Evidence, EventPayload, Provider, Rate, RuntimeEvent } from './events';
 import { JsonLines, readBytes, type RecordLine } from './jsonl';
-import { claude } from './providers/claude';
+import { claude, statuslineRates } from './providers/claude';
 import { codex } from './providers/codex';
 import type { Candidate, ParseContext } from './providers/types';
-import { Projection, sessions, type Session } from './state';
+import { Projection, sessions, statusFreshness, type Session } from './state';
 
 const fileLimit = 96;
 const recentMs = 72 * 60 * 60 * 1000;
 const chunkSize = 128 * 1024;
 const initialBytes = 2 * 1024 * 1024;
 const adapters = { Codex: codex, 'Claude Code': claude };
+/** Written by a user-configured Claude Code statusLine command; see README. */
+export const claudeStatuslineFile = 'agent-inspector-statusline.json';
+const statuslineBytes = 64 * 1024;
 
 export interface Logs { codex: string; claude: string }
 interface Source extends Candidate { stat: Stats; base: string }
@@ -61,8 +64,10 @@ export class Collector {
   private fallback?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
   private queued = false;
-  private forced = false;
+  private forced = true;
   private stopped = false;
+  private titleIndex?: { stat: Stats; titles: Map<string, string> };
+  private claudeQuota?: { stat: Stats; rates: Rate[] };
   private clearBefore = 0;
   private liveUntil = 0;
 
@@ -75,7 +80,13 @@ export class Collector {
   }
 
   snapshot(): Session[] {
-    return sessions([...this.cursors.values()].map(cursor => cursor.store));
+    const snapshot = sessions([...this.cursors.values()].map(cursor => cursor.store));
+    for (const session of snapshot) {
+      if (session.root.identity.provider === 'Codex') {
+        session.title = this.titleIndex?.titles.get(session.root.identity.sessionId) ?? session.title;
+      }
+    }
+    return snapshot;
   }
 
   clear(): void {
@@ -235,11 +246,73 @@ export class Collector {
       } catch { continue; }
     }
     if (backlog) this.schedule();
-    if (updated || now <= this.liveUntil + 5000) {
+    if (await this.readTitles()) updated = true;
+    if (await this.readClaudeQuota()) updated = true;
+    if (this.stopped) return;
+    if (this.claudeQuota) {
+      const { rates, stat } = this.claudeQuota;
+      // Quota belongs to the account behind the Claude config directory, so it applies to every root session read from it.
+      for (const { store } of this.cursors.values()) {
+        if (store.identity.provider === 'Claude Code' && !store.identity.child) store.quota(rates, stat.mtimeMs);
+      }
+    }
+    if (updated || this.liveUntil) {
       const snapshot = this.snapshot();
-      if (updated) this.liveUntil = Math.max(0, ...snapshot.flatMap(session => session.members.map(member => member.updated))) + 30_000;
+      if (updated) this.liveUntil = Math.max(0, ...snapshot.flatMap(session => session.members.map(member => member.updated))) + statusFreshness;
+      if (now > this.liveUntil) this.liveUntil = 0;
       this.changed(snapshot);
     }
+  }
+
+  private async readTitles(): Promise<boolean> {
+    try {
+      const file = path.join(await realpath(path.dirname(this.logs.codex)), 'session_index.jsonl');
+      const stat = await lstat(file);
+      if (stat.isFile()) {
+        if (this.titleIndex && unchanged(this.titleIndex.stat, stat)) return false;
+        const handle = await open(file, 'r');
+        try {
+          const actual = await handle.stat();
+          if (!actual.isFile() || !sameFile(stat, actual)) return false;
+          // shortcut: read the newest index entries, add reverse paging if older names regularly fall outside this window.
+          const offset = Math.max(0, actual.size - initialBytes);
+          const boundary = offset ? (await readBytes(handle, offset - 1, 1))[0] : 10;
+          const lines = new JsonLines(offset, boundary !== 10).push(await readBytes(handle, offset, actual.size - offset));
+          const titles = new Map<string, string>();
+          for (const { record } of lines) {
+            const key = id(record.id);
+            if (!key) continue;
+            const title = agentPreview(record.thread_name);
+            if (title) titles.set(key, title);
+            else titles.delete(key);
+          }
+          this.titleIndex = { stat: actual, titles };
+          return true;
+        } finally { await handle.close(); }
+      }
+    } catch { /* The index is optional. */ }
+    const changed = this.titleIndex !== undefined;
+    this.titleIndex = undefined;
+    return changed;
+  }
+
+  private async readClaudeQuota(): Promise<boolean> {
+    try {
+      const file = path.join(await realpath(path.dirname(this.logs.claude)), claudeStatuslineFile);
+      const stat = await lstat(file);
+      if (!stat.isFile() || stat.size > statuslineBytes) return false;
+      if (this.claudeQuota && unchanged(this.claudeQuota.stat, stat)) return false;
+      const handle = await open(file, 'r');
+      try {
+        const actual = await handle.stat();
+        if (!actual.isFile() || !sameFile(stat, actual)) return false;
+        const rates = statuslineRates(json((await readBytes(handle, 0, actual.size)).toString('utf8')).rate_limits);
+        // A partial write or a statusLine without quota keeps the previous reading until the next write.
+        if (!rates) return false;
+        this.claudeQuota = { stat: actual, rates };
+        return true;
+      } finally { await handle.close(); }
+    } catch { return false; /* The statusLine file is optional. */ }
   }
 
   private watch(dirs: ReadonlySet<string>): void {
@@ -285,8 +358,15 @@ export class Collector {
           context: { cwd: offset ? undefined : identity.cwd, cwdAt: 0 } };
         if (offset) {
           const prefix = source.provider === 'Codex' ? new JsonLines().push(probe.subarray(0, offset))
-            .filter(({ record }) => record.type === 'session_meta' || record.type === 'turn_context' ||
-              (record.type === 'event_msg' && row(record.payload).type === 'thread_settings_applied')) : head.slice(0, 1);
+            .filter(({ record }) => {
+              if (record.type === 'session_meta' || record.type === 'turn_context') return true;
+              if (record.type !== 'event_msg') return false;
+              const payload = row(record.payload);
+              return payload.type === 'thread_settings_applied' || payload.type === 'user_message' ||
+                (payload.type === 'item_completed' && row(payload.item).type === 'UserMessage');
+            }) :
+            head.filter((entry, index) => entry.offset < offset &&
+              (index === 0 || entry.record.type === 'user' || entry.record.type === 'custom-title' || entry.record.type === 'ai-title'));
           this.apply(cursor, prefix, true);
         }
       }
@@ -309,6 +389,7 @@ export class Collector {
       adapter.parse(record, store.identity, (payload: EventPayload, evidence: Evidence = 'Transcript', at = time(record.timestamp) ?? fallback) => {
         if (settingsOnly && payload.type !== 'session.updated') return;
         const event: RuntimeEvent = { ...payload, id: offset + ':' + index++, at, evidence, scope: store.identity };
+        if (settingsOnly && event.type === 'session.updated') event.status = undefined;
         store.apply(event, this.clearBefore || -1);
       }, settingsOnly ? undefined : context);
     }

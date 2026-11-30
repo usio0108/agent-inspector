@@ -162,6 +162,11 @@ export const codex: Adapter = {
     }
     if (record.type === 'event_msg') {
       switch (payload.type) {
+        case 'user_message':
+          if (!scope.child && cwd && workspaceFor([scope.workspace], cwd)) {
+            emit({ type: 'session.updated', prompt: agentPreview(payload.message) }, 'Transcript', at);
+          }
+          return;
         case 'task_started': case 'turn_started':
           emit({ type: 'session.updated', status: 'Running', turnId: id(payload.turn_id), window: number(payload.model_context_window) }, 'Transcript', at);
           return;
@@ -182,6 +187,10 @@ export const codex: Adapter = {
         }
         case 'item_completed': {
           const item = row(payload.item);
+          if (item.type === 'UserMessage' && !scope.child && cwd && workspaceFor([scope.workspace], cwd)) {
+            const text = array(item.content).map(row).find(part => part.type === 'text')?.text;
+            emit({ type: 'session.updated', prompt: agentPreview(text) }, 'Transcript', at);
+          }
           if (item.type === 'CommandExecution') commandItem(item, scope, emit, cwd, at);
           if (item.type === 'FileChange') {
             const callId = id(item.id);

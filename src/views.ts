@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { row } from './boundary';
-import { buildSidebar, type SidebarContent } from './sidebar-content';
+import { buildSidebar, type QuotaDisplay, type SidebarContent } from './sidebar-content';
 import type { Session } from './state';
 
 export class Sidebar implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -10,7 +10,7 @@ export class Sidebar implements vscode.WebviewViewProvider, vscode.Disposable {
   private content: SidebarContent = { html: '', targets: new Map() };
   private expiry?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly extensionUri: vscode.Uri, private readonly action: (type: string, key?: string) => void) {}
+  constructor(private readonly extensionUri: vscode.Uri, private readonly action: (type: string, key?: string, target?: string) => void) {}
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.dispose();
@@ -31,18 +31,19 @@ export class Sidebar implements vscode.WebviewViewProvider, vscode.Disposable {
       webview.onDidReceiveMessage(message => {
         const value = row(message);
         if (value.type === 'ready') { this.post(); return; }
-        if (typeof value.type === 'string') this.action(value.type, typeof value.key === 'string' ? value.key : undefined);
+        if (typeof value.type === 'string') this.action(value.type, typeof value.key === 'string' ? value.key : undefined,
+          typeof value.target === 'string' ? value.target : undefined);
       }),
     ];
   }
 
-  update(sessions: readonly Session[], active: string | undefined, empty: string, reveal = false): void {
-    const next = buildSidebar(sessions, active, empty);
+  update(sessions: readonly Session[], active: string | undefined, empty: string, quotaDisplay: QuotaDisplay, candidates: readonly Session[], reveal = false): void {
+    const next = buildSidebar(sessions, active, empty, Date.now(), quotaDisplay, candidates);
     const changed = this.content.html !== next.html;
     this.content = next;
     clearTimeout(this.expiry);
     if (next.expiresAt !== undefined) {
-      this.expiry = setTimeout(() => this.update(sessions, active, empty), Math.max(1, next.expiresAt - Date.now()));
+      this.expiry = setTimeout(() => this.update(sessions, active, empty, quotaDisplay, candidates), Math.max(1, next.expiresAt - Date.now()));
     }
     if (changed || reveal) this.post(reveal);
   }

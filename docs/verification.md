@@ -2,17 +2,18 @@
 
 ## Windows checks
 
-The local verification ran on Windows with VS Code 1.148.0 and Node.js 24.20.0.
+The local release check ran on Windows on 2026-11-30.
 
 | Check | Result |
 | --- | --- |
 | Lint, TypeScript typecheck and build | Passed |
-| Unit and collector integration tests | 16 passed |
-| VS Code Extension Host with both provider fixtures | Passed |
-| Installed VSIX | Passed in an isolated VS Code profile. The CLI reported `neil.agent-inspector@0.1.0`. |
-| GitHub Actions | Windows and Ubuntu jobs configured. Remote CI has yet to run. |
+| Unit and collector integration tests | 18 passed |
+| Webview layout | Chromium checks passed at 200 px and 280 px |
+| VS Code Extension Host with both provider fixtures | Windows blocked access to the VS Code installation before the tests could run |
+| VSIX packaging | Passed. The archive contains the compiled extension, media, and release documentation |
+| GitHub Actions | Configured for Windows and Ubuntu |
 
-The Extension Host test checks activation, Activity Bar registration, explicit window selection, active session switching, subagent activity, native file opening and disposal. The screenshot run drives the real sidebar and session picker with two selected sessions and an unselected session from the same workspace. It checks that token disclosure survives automatic updates and both finished background and subagent rows expire. The screenshot uses synthetic IDs, paths and content.
+The Extension Host suite covers activation, automatic session discovery, dashboard membership, quota display settings, active session switching, native file opening, and activity expiry. The README preview uses synthetic session data rendered in Chromium.
 
 ## Passive provider smoke tests
 

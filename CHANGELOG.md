@@ -2,8 +2,13 @@
 
 ## 0.1.0
 
-- Add a local VS Code sidebar with a compact active-session card and collapsible provider groups.
-- Scope session selection to each window and show context, quota and token details.
-- Nest background tasks and subagents by owner. Hide finished rows after 10 seconds.
+- Detect local Codex and Claude Code sessions in trusted desktop workspaces. Keep the latest interactive sessions visible in standby.
+- Add a collapsible Overview with per-session add and remove controls, plus a single Session section with provider filtering.
+- Reorder Overview rows and their collapsible cards by dragging or using the arrow keys.
+- Show context, token counts, and available quota. Mark usage above 60% in orange and at 90% or more in red.
+- Show Claude Code 5-hour and weekly quota from an opt-in `statusLine` file. Show a refused request as 100% with its reset time. Show Claude model names without the `claude-` prefix.
+- Show the time left and the clock time for each quota reset, and the context amount, such as `24k/1M`, under the Context bar.
+- List running sessions first, oldest first unless you reorder them. Other sessions keep the order you set.
+- Show subagent effort and one activity line. Nest background tasks under their owners and expire finished rows after 10 seconds.
 - Open recent subagent files and skill definitions in VS Code, with a Git diff action for supported edits.
 - Package a desktop VSIX and add parser, collector and Extension Host checks.

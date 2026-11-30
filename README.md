@@ -1,10 +1,8 @@
 # Agent Inspector
 
-See what your coding agents are actually doing.
+Agent Inspector is a read-only sidebar for local Codex and Claude Code sessions in desktop VS Code. It shows context usage, available quota, subagents, and background tasks.
 
-Agent Inspector adds a read-only Activity Bar sidebar to desktop VS Code. It shows the model, context, quota and live activity for the agent sessions you choose for that window.
-
-![Agent Inspector in VS Code with fixture session data](docs/sidebar.png)
+![Agent Inspector sidebar with a session overview, quota meters, and context usage](docs/sidebar.png)
 
 ## Install
 
@@ -15,19 +13,39 @@ code --install-extension agent-inspector-0.1.0.vsix
 ```
 
 1. Open a trusted workspace folder and run Codex or Claude Code as usual.
-2. Select **Agent Inspector** in the Activity Bar and choose **Choose sessions**. Select the sessions running in this VS Code window. Each window keeps its own selection in memory. Local provider logs identify the workspace, so this step distinguishes windows opened to the same folder.
-3. The earliest selected session starts as active. Use **Select Active Session** or **Set active** to switch it. **Filter Provider** narrows the sidebar to one provider.
+2. Select **Agent Inspector** in the Activity Bar. Sessions appear automatically. The most recent interactive session for each provider stays visible in standby after its turn ends.
+3. Use **Select Active Session** or **Set active** to highlight a session card. Use **Filter Provider** to show one provider.
 
-Each provider has a collapsible group. The active session card shows model, reasoning, elapsed time, context and remaining quota. Expand **Tokens** or **Details** for counts, Session ID and workspace path.
+Expand **Overview** to see session names and status dots. Use **−** to remove a card. Expand **Other sessions** to see the model and context usage for sessions you can add. Use **+** to add a card.
 
-Background tasks and subagents appear beneath the session that started them. A green dot marks observed running status and a red dot marks observed waiting for input. Finished background tasks and subagents stay visible for 10 seconds. Expand a subagent's **Active** section for recent files, skills and tool calls. File and skill names open in the editor, and **Diff** opens a tracked Git change.
+Drag an Overview row by its handle to reorder the cards. You can also focus the handle and press Up or Down. Each card can collapse independently. Running sessions always appear first, with the oldest first. You can reorder running sessions among themselves. When a session stops, it returns to the order you set.
+
+Each card shows the session title, model, reasoning, and elapsed time. Usage shows the quota used above Context. The bars turn orange above 60% used and red at 90% used. Set `agentInspector.quotaDisplay` to `remaining` to show the quota remaining. Expand **Tokens** for counts or **Details** for the session ID and workspace path. If the provider has no title, the sidebar uses a short preview of the first prompt when available.
+
+Background tasks and subagents appear beneath the session that started them. A green dot marks observed running status and a red dot marks observed waiting for input. Finished background tasks and subagents stay visible for 10 seconds. Expand a subagent to see its current or most recent activity on one line. File and skill names open in the editor, and **Diff** opens a tracked Git change.
 
 ## Data coverage
 
 - Codex supplies model, reasoning, estimated context, token counters and quota snapshots when its rollouts contain them.
-- Claude Code supplies model and observed token counts from local transcripts. Context percentage and account quota are unavailable through this adapter.
+- Claude Code supplies model, token counts, and the latest request's input context from local transcripts. When the transcript omits the window size, the sidebar estimates the percentage for known model defaults or shows the input token count. The model name drops the `claude-` prefix, for example `opus-5-5`.
+- Claude Code transcripts record account quota only after a request is refused. The sidebar then shows that window at 100% with its reset time. To see quota at other times, see [Claude Code quota](#claude-code-quota).
 - Running and waiting require recent runtime evidence. Stale activity leaves the live list. Command rows use sanitized previews.
 - Task and completion previews appear in subagent Details when records supply them. Recent file and skill activity uses correlated tool evidence.
+
+### Claude Code quota
+
+Claude Code sends 5-hour and weekly quota to a `statusLine` command. It sends quota only on Claude.ai subscription plans and only from the terminal CLI. The VS Code extension does not run `statusLine`. To show this quota, save it to `agent-inspector-statusline.json` in your Claude config directory. Add this entry to `~/.claude/settings.json`:
+
+```json
+"statusLine": {
+  "type": "command",
+  "command": "cat > \"$HOME/.claude/agent-inspector-statusline.json\""
+}
+```
+
+If you already use a `statusLine` command, write the file first and then pipe the input to your command, for example `tee "$HOME/.claude/agent-inspector-statusline.json" | your-command`. If you set `CLAUDE_CONFIG_DIR`, write the file in that directory.
+
+The quota applies to every Claude Code session in the sidebar, including VS Code sessions. The value updates only when a CLI session refreshes its status line, so it can lag behind recent VS Code use. Agent Inspector reads only `rate_limits` from the file. It never reads Claude credentials and never sends account requests.
 
 [Capability matrix](docs/capability-matrix.md) · [Runtime research](docs/research.md) · [Verification](docs/verification.md) · [Security](SECURITY.md)
 
