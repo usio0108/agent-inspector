@@ -7,11 +7,12 @@ The local release check ran on Windows on 2026-11-30.
 | Check | Result |
 | --- | --- |
 | Lint, TypeScript typecheck and build | Passed |
-| Unit and collector integration tests | 18 passed |
-| Webview layout | Chromium checks passed at 200 px and 280 px |
-| VS Code Extension Host with both provider fixtures | Windows blocked access to the VS Code installation before the tests could run |
+| Unit and collector integration tests | 22 passed |
+| Webview layout | Chromium checks passed at 200 px, 232 px and 280 px. Text, bars and borders were readable with Dark Modern, Light Modern and High Contrast colors |
+| VS Code Extension Host with both provider fixtures | Passed on VS Code 1.96.2 |
 | VSIX packaging | Passed. The archive contains the compiled extension, media, and release documentation |
-| GitHub Actions | Configured for Windows and Ubuntu |
+| Claude usage plugin | `claude plugin validate` passed. The plugin installed from GitHub and wrote 5-hour and weekly usage in a live session |
+| GitHub Actions | Passed on Windows and Ubuntu |
 
 The Extension Host suite covers activation, automatic session discovery, dashboard membership, quota display settings, active session switching, native file opening, and activity expiry. The README preview uses synthetic session data rendered in Chromium.
 
@@ -21,7 +22,8 @@ After building, run `node tests/smoke-local.cjs` in the workspace to report obse
 
 - Real Codex VS Code rollouts in this workspace confirmed concurrent session discovery, model, reasoning, context, token metrics, quota evidence, child-agent linkage, async tool cells, patch writes and tool calls.
 - The real rollouts did not provide a verified standalone background process, file read, or skill invocation for this check. Those parser paths have fixture coverage.
-- Codex CLI lifecycle testing and Claude Code CLI and VS Code smoke testing remain open. There was no matching Claude transcript. A scripted real-provider run for both providers would require account access and may consume model usage.
+- Real Claude Code VS Code transcripts confirmed session discovery, model, reasoning, context, token counts, a refused-request quota record, and background commands from start to task notification. The usage plugin supplied quota that matched the values in the statusLine input.
+- Codex CLI lifecycle testing and Claude Code CLI smoke testing remain open. A scripted real-provider run for both providers would require account access and may consume model usage.
 - Git diff and macOS have no local runtime verification.
 
 ## Security review

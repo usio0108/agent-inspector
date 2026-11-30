@@ -1,6 +1,6 @@
 {
   "name": "ai-agent-inspector",
-  "displayName": "Agent Inspector",
+  "displayName": "AI Agent Inspector",
   "description": "Monitor local Codex and Claude Code sessions, context, quotas, subagents, and background tasks in VS Code.",
   "version": "0.1.0",
   "publisher": "usio0108",
@@ -45,7 +45,7 @@
       "activitybar": [
         {
           "id": "agentInspector",
-          "title": "Agent Inspector",
+          "title": "AI Agent Inspector",
           "icon": "media/inspector.svg"
         }
       ]
@@ -54,7 +54,7 @@
       "agentInspector": [
         {
           "id": "agentInspector.overview",
-          "name": "Agent Inspector",
+          "name": "AI Agent Inspector",
           "type": "webview",
           "icon": "$(dashboard)"
         }
@@ -64,35 +64,35 @@
       {
         "command": "agentInspector.bind",
         "title": "Add Sessions to Dashboard",
-        "category": "Agent Inspector",
+        "category": "AI Agent Inspector",
         "icon": "$(add)"
       },
       {
         "command": "agentInspector.detect",
         "title": "Reset Dashboard Sessions",
-        "category": "Agent Inspector"
+        "category": "AI Agent Inspector"
       },
       {
         "command": "agentInspector.session",
         "title": "Select Active Session",
-        "category": "Agent Inspector",
+        "category": "AI Agent Inspector",
         "icon": "$(list-selection)"
       },
       {
         "command": "agentInspector.provider",
         "title": "Filter Provider",
-        "category": "Agent Inspector",
+        "category": "AI Agent Inspector",
         "icon": "$(filter)"
       },
       {
         "command": "agentInspector.installClaudeUsage",
         "title": "Install Claude Usage Plugin",
-        "category": "Agent Inspector"
+        "category": "AI Agent Inspector"
       },
       {
         "command": "agentInspector.uninstallClaudeUsage",
         "title": "Uninstall Claude Usage Plugin",
-        "category": "Agent Inspector"
+        "category": "AI Agent Inspector"
       }
     ],
     "menus": {
@@ -105,7 +105,7 @@
       ]
     },
     "configuration": {
-      "title": "Agent Inspector",
+      "title": "AI Agent Inspector",
       "properties": {
         "agentInspector.quotaDisplay": {
           "type": "string",

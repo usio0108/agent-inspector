@@ -1,4 +1,4 @@
-# Agent Inspector
+# AI Agent Inspector
 
 Agent Inspector is a read-only sidebar for local Codex and Claude Code sessions in desktop VS Code. It shows context usage, available quota, subagents, and background tasks.
 
@@ -6,7 +6,7 @@ Agent Inspector is a read-only sidebar for local Codex and Claude Code sessions 
 
 ## Install
 
-Use VS Code 1.96 or later. In Extensions, search for **Agent Inspector** by usio0108 and select **Install**. You can also install from a terminal.
+Use VS Code 1.96 or later. In Extensions, search for **AI Agent Inspector** by usio0108 and select **Install**. You can also install from a terminal.
 
 ```sh
 code --install-extension usio0108.ai-agent-inspector
@@ -36,14 +36,14 @@ Background tasks and subagents appear beneath the session that started them. A g
 
 ### Claude Code quota
 
-Claude Code reports 5-hour and weekly quota on Claude.ai subscription plans. To show it in the sidebar, install the companion Claude Code plugin from this repository. When the sidebar first finds a Claude Code session, it offers to install the plugin. Select **Install**. You can also run **Agent Inspector: Install Claude Usage Plugin** from the Command Palette. To install it yourself, run these commands in Claude Code:
+Claude Code reports 5-hour and weekly quota on Claude.ai subscription plans. To show it in the sidebar, install the companion Claude Code plugin from this repository. When the sidebar first finds a Claude Code session, it offers to install the plugin. Select **Install**. You can also run **AI Agent Inspector: Install Claude Usage Plugin** from the Command Palette. To install it yourself, run these commands in Claude Code:
 
 ```text
 /plugin marketplace add usio0108/agent-inspector
 /plugin install agent-inspector-usage@agent-inspector
 ```
 
-Start a new Claude Code session after the install. To remove the plugin, run **Agent Inspector: Uninstall Claude Usage Plugin**. Uninstalling the extension also removes the plugin, after VS Code restarts. The plugin saves the quota to `agent-inspector-usage.json` in your Claude config directory each time Claude Code measures usage. It works in the terminal CLI and in the Claude Code VS Code extension.
+Start a new Claude Code session after the install. To remove the plugin, run **AI Agent Inspector: Uninstall Claude Usage Plugin**. Uninstalling the extension also removes the plugin, after VS Code restarts. The plugin saves the quota to `agent-inspector-usage.json` in your Claude config directory each time Claude Code measures usage. It works in the terminal CLI and in the Claude Code VS Code extension.
 
 Without the plugin, you can save the quota from a `statusLine` command instead. Only the terminal CLI runs `statusLine`, so the value can lag behind recent VS Code use. Add this entry to `~/.claude/settings.json`:
 
