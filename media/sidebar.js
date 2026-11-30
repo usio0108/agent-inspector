@@ -1,7 +1,9 @@
 (() => {
   const vscode = acquireVsCodeApi();
   const view = document.querySelector('main');
-  const expanded = new Map(vscode.getState()?.expanded ?? []);
+  // Only the Overview, Session and card sections keep their open state across reloads; every other section starts closed.
+  const lasting = key => key === 'overview' || key === 'sessions' || key.endsWith(':card');
+  const expanded = new Map((vscode.getState()?.expanded ?? []).filter(([key]) => lasting(key)));
   const durationUnits = [[86400, 'd'], [3600, 'h'], [60, 'm'], [1, 's']];
   let current = '';
   let dragSource;
@@ -26,7 +28,7 @@
   }
 
   function remember() {
-    vscode.setState({ expanded: [...expanded].slice(-300) });
+    vscode.setState({ expanded: [...expanded].filter(([key]) => lasting(key)).slice(-300) });
   }
 
   function tick() {
