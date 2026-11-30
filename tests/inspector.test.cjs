@@ -535,3 +535,19 @@ test('shows a Claude activity status only when a matching provider record suppor
   await collector.scanNow();
   assert.match(observe(), /dot waiting/);
 });
+
+test('keeps a Claude session running while a tool call is open and the transcript is silent', async t => {
+  const { collector, claudePath, workspace } = await fixture(t);
+  const now = Date.now() + 1000;
+  const observe = at => {
+    const snapshot = collector.snapshot().filter(session => session.root.identity.provider === 'Claude Code');
+    return buildSidebar(snapshot, snapshot[0].key, '', at).html;
+  };
+  await fs.appendFile(claudePath, line([
+    claudeRow(workspace, 'claude-root', now, 'user', { message: { role: 'user', content: 'run the slow build' } }),
+    claudeRow(workspace, 'claude-root', now + 1, 'assistant', { message: { content: [use('slow-build', 'Bash', { command: 'mvn compile' })] } }),
+  ]));
+  await collector.scanNow();
+  assert.match(observe(now + 85_000), /dot running/);
+  assert.match(observe(now + 31 * 60_000), /dot unknown/);
+});

@@ -68,14 +68,20 @@ export function observedStatus(status: Status, at: number, now = Date.now()): St
   return (status === 'Running' || status === 'Waiting') && (now - at > statusFreshness || at - now > statusFreshness) ? 'Unknown' : status;
 }
 
+// Providers write nothing while a tool runs, so a call left open since the latest turn shows the session is still live.
+// shortcut: a session killed mid-call reads live for up to 30 minutes, add a process liveness check if that shows up.
+const openCallLifetime = 30 * 60 * 1000;
+
 export function sessionStatus(member: Projection, now: number, state = member.turn?.status ?? 'Unknown', at = member.turn?.at ?? 0): Status {
   if (member.identity.child && terminal(state)) return state;
   const since = Math.max(at, member.turn?.at ?? 0);
+  let open = false;
   for (const { start, end } of member.calls.values()) {
-    if (!start || end || (start.name !== 'AskUserQuestion' && start.name !== 'request_user_input')) continue;
-    if (start.at >= since && observedStatus('Waiting', start.at, now) === 'Waiting') return 'Waiting';
+    if (!start || end || start.at < since || now - start.at > openCallLifetime) continue;
+    if (start.name === 'AskUserQuestion' || start.name === 'request_user_input') return 'Waiting';
+    open = true;
   }
-  return observedStatus(state, member.identity.child ? at : Math.max(at, member.updated), now);
+  return open ? 'Running' : observedStatus(state, member.identity.child ? at : Math.max(at, member.updated), now);
 }
 
 export function terminal(status: Status): boolean {
