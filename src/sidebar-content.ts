@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { escapeHtml as e, inside } from './boundary';
 import type { Provider, Status, Usage } from './events';
 import { defaultClaudeWindow } from './providers/claude';
-import { backgroundLifetime, observedStatus, sessionStatus, terminal, workStatus, type AgentUpdate, type Projection, type Session, type Task } from './state';
+import { backgroundLifetime, observedStatus, openCallLifetime, sessionStatus, terminal, workStatus, type AgentUpdate, type Projection, type Session, type Task } from './state';
 
 export interface FileTarget {
   path: string;
@@ -143,7 +143,7 @@ function taskRow(task: Task, key: string, render: RenderState): string {
   const state = task.status;
   const command = task.command ?? (task.id.startsWith('cell:') ? 'Async tool execution' : 'Background command');
   const directory = task.cwd && inside(task.owner.workspace, task.cwd) ? task.cwd : undefined;
-  return disclosure(key, '<span class="row-title">' + e(command) + '</span>' +
+  return disclosure(key, '<span class="row-title" title="' + e(command) + '">' + e(command) + '</span>' +
     '<span class="row-meta">' + e(statusLabel(state)) + duration(task.start, state === 'Running' ? undefined : task.updated) + '</span>',
     '<div class="item-body">' +
     (directory ? details([['Working directory', directory]]) : '<p class="empty-inline">Working directory unavailable</p>') + '</div>',
@@ -156,11 +156,10 @@ function agentRows(session: Session, display: RenderState): string {
   const root = session.root.identity.agentId;
   const active = session.agents.flatMap(agent => {
     const member = members.get(agent.id);
-    const turn = member?.turn;
-    let state = agent.status ?? 'Unknown';
+    const state = agent.status ?? 'Unknown';
     const at = terminal(state) ? agent.at : Math.max(agent.at, member?.updated ?? 0);
-    if (!terminal(state) && turn && turn.at > agent.at) state = terminal(turn.status) ? 'Unknown' : turn.status;
-    return visibleUntil(state, at, now) ? [{ ...agent, status: state, at }] : [];
+    const live = member && !terminal(state) && sessionStatus(member, now, state, at) === 'Running';
+    return live || visibleUntil(state, at, now) ? [{ ...agent, status: state, at }] : [];
   });
   const byId = new Map(active.map(agent => [agent.id, agent]));
   const children = new Map<string, AgentUpdate[]>();
@@ -197,7 +196,7 @@ function agentRows(session: Session, display: RenderState): string {
       (effort ? ' / <span class="effort">' + e(effort) + '</span>' : '') + '</span>' +
       '<span class="row-meta">' + duration(start, terminal(raw) ? agent.at : state === 'Running' || state === 'Waiting' ? undefined : member?.updated ?? agent.at) + '</span>',
       '<div class="item-body">' + current + detailsPanel + tasks + '</div>',
-      { className: 'item', expire: expire(deadline(raw, agent.at), display) }) +
+      { className: 'item', expire: expire(member && raw === 'Running' ? agent.at + openCallLifetime : deadline(raw, agent.at), display) }) +
       '<div class="agent-children">' + (children.get(agent.id) ?? []).map(render).join('') + '</div></div>';
   };
   const direct = (children.get(root) ?? []).map(render).join('');

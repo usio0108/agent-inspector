@@ -70,7 +70,7 @@ export function observedStatus(status: Status, at: number, now = Date.now()): St
 
 // Providers write nothing while a tool runs, so a call left open since the latest turn shows the session is still live.
 // shortcut: a session killed mid-call reads live for up to 30 minutes, add a process liveness check if that shows up.
-const openCallLifetime = 30 * 60 * 1000;
+export const openCallLifetime = 30 * 60 * 1000;
 
 export function sessionStatus(member: Projection, now: number, state = member.turn?.status ?? 'Unknown', at = member.turn?.at ?? 0): Status {
   if (member.identity.child && terminal(state)) return state;
@@ -81,7 +81,10 @@ export function sessionStatus(member: Projection, now: number, state = member.tu
     if (start.name === 'AskUserQuestion' || start.name === 'request_user_input') return 'Waiting';
     open = true;
   }
-  return open ? 'Running' : observedStatus(state, member.identity.child ? at : Math.max(at, member.updated), now);
+  if (open) return 'Running';
+  // A subagent thinking between tool calls writes nothing, yet it keeps working until it reports a terminal state.
+  if (member.identity.child && state === 'Running' && now - Math.max(at, member.updated) < openCallLifetime) return 'Running';
+  return observedStatus(state, member.identity.child ? at : Math.max(at, member.updated), now);
 }
 
 // Providers record nothing while a background command runs, so a running task stays listed until its end is recorded.
@@ -106,6 +109,8 @@ export function terminal(status: Status): boolean {
 export class Projection {
   readonly calls = new Map<string, Call>();
   readonly agents = new Map<string, AgentUpdate>();
+  /** Processes a shell call left running, found in the OS process list rather than the transcript. */
+  readonly processes = new Map<string, Task>();
   private readonly files = new Map<string, Activity>();
   private readonly skillEvents = new Map<string, RuntimeEvent & { type: 'skill.activity' }>();
   private readonly taskEvents = new Map<string, Timed<{ status: Status; exitCode?: number }>>();
@@ -248,6 +253,7 @@ export class Projection {
     this.files.clear();
     this.skillEvents.clear();
     this.taskEvents.clear();
+    this.processes.clear();
   }
 
   activity(): Activity[] {
@@ -281,7 +287,7 @@ export class Projection {
       const { start, end, background } = call;
       if (!start) continue;
       const cell = background?.id.startsWith('cell:');
-      if (background && (cell ? start.name === 'exec' : start.name === 'exec_command' || start.name === 'Bash')) {
+      if (background && (cell ? start.name === 'exec' : start.name === 'exec_command' || start.name === 'Bash' || start.name === 'PowerShell' || start.name === 'mcp__plannotator__plannotator')) {
         if (background.at >= (tasks.get(background.id)?.updated ?? 0)) {
           tasks.set(background.id, { id: background.id, command: start.command, cwd: start.cwd,
             owner: this.identity, start: start.at, updated: background.at, status: 'Running', callId: call.id });
@@ -301,7 +307,14 @@ export class Projection {
       const event = observations.get(task.id);
       if (event && event.at >= task.updated) Object.assign(task, { status: event.status, exitCode: event.exitCode, updated: event.at });
     }
-    return [...tasks.values()].sort((a, b) => b.updated - a.updated);
+    // Plannotator serves one review per target, so reopening a target ends the earlier review, which records no decision.
+    const reviews = new Map<string, Task>();
+    for (const task of [...tasks.values()].filter(task => task.id.startsWith('plannotator:')).sort((a, b) => a.start - b.start)) {
+      const prior = reviews.get(task.command ?? '');
+      if (prior?.status === 'Running') Object.assign(prior, { status: 'Completed', updated: task.start });
+      reviews.set(task.command ?? '', task);
+    }
+    return [...tasks.values(), ...this.processes.values()].sort((a, b) => b.updated - a.updated);
   }
 
   children(): AgentUpdate[] {
@@ -400,10 +413,12 @@ export function sessions(projections: Iterable<Projection>): Session[] {
       for (const member of members.slice(1)) {
         const target = member.identity.agentId;
         const prior = agents.get(target);
+        // The subagent's own record and its parent's report can disagree; the newer one wins, so a resumed subagent runs again.
+        const turn = member.turn && member.turn.status !== 'Unknown' && (!prior?.status || member.turn.at > prior.at) ? member.turn : undefined;
         agents.set(target, { ...prior, id: target, parent: parents.get(target), name: member.identity.name ?? prior?.name,
-          status: prior?.status ?? (member.turn?.status === 'Running' || member.turn?.status === 'Waiting' ? member.turn.status : 'Unknown'),
+          status: turn?.status ?? prior?.status ?? 'Unknown',
           model: member.metrics.model ?? prior?.model, effort: member.metrics.effort ?? prior?.effort,
-          at: prior?.status ? prior.at : member.turn?.at ?? member.updated });
+          at: turn?.at ?? (prior?.status ? prior.at : member.updated) });
       }
       agents.delete(root.identity.agentId);
       all.push({ key: scope + ':' + root.identity.sessionId, root, title: root.title, members, agents: [...agents.values()] });

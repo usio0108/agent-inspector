@@ -9,6 +9,11 @@ const fileActions = new Map<string, FileOperation['action']>([
 ]);
 const activeProgress = new Set(['bash_progress', 'agent_progress', 'mcp_progress']);
 const rateWindows = new Map([['five_hour', 300], ['seven_day', 10080]]);
+const plannotatorTool = 'mcp__plannotator__plannotator';
+// The plannotator tool returns at once; the reviewer's decision arrives later as a user turn naming the same session.
+const plannotatorOpened = /^Session: (pn-[a-z0-9-]+)\n[\s\S]*End your turn now and wait/;
+// The plugin prefixes the turn with "The plannotator plugin sent a message:".
+const plannotatorDecided = /(?:^|\n)Plannotator: [^\n]*? \((pn-[a-z0-9-]+)\) — /;
 
 function resetAt(seconds: unknown): number | undefined {
   const value = number(seconds);
@@ -94,9 +99,15 @@ export const claude: Adapter = {
       if (rejected) emit({ type: 'usage.updated', rates: rejected }, 'Transcript', at);
       const deltaId = id(message.id);
       const finished = !scope.child && message.stop_reason === 'end_turn';
+      // A subagent works until it hands its report back (or ends its turn); finishing one tool call is not the end.
+      // Each record carries its own state and the latest wins, so a subagent resumed after its report runs again.
+      const handedBack = message.stop_reason === 'end_turn' ||
+        array(message.content).some(block => row(block).type === 'tool_use' && row(block).name === 'SubagentHandback');
+      const childState = record.isApiErrorMessage === true ? 'Failed' : handedBack ? 'Completed' : 'Running';
       const model = safeLabel(message.model);
       emit({ type: 'session.updated', model, effort: effort(record.effort), window: number(record.contextWindow),
-        status: finished ? 'Completed' : undefined, turnId: finished ? deltaId ?? 'finished:' + at : undefined }, 'Transcript', at);
+        status: scope.child ? childState : finished ? 'Completed' : undefined,
+        turnId: scope.child ? id(record.uuid) ?? 'subagent:' + at : finished ? deltaId ?? 'finished:' + at : undefined }, 'Transcript', at);
       if (deltaId && message.usage) {
         const counts = usage(message.usage);
         const context = model && counts.input !== undefined ? counts.input + (counts.cached ?? 0) + (counts.cacheWrite ?? 0) : undefined;
@@ -112,9 +123,13 @@ export const claude: Adapter = {
         const action = fileActions.get(name);
         const file = action && operation(scope, action, args.file_path ?? args.notebook_path ?? args.path ?? (action === 'SEARCH' ? cwd : undefined), cwd);
         if (file) input.files = [file];
-        if (name === 'Bash') Object.assign(input, { command: commandPreview(args.command), cwd });
+        if (name === 'Bash' || name === 'PowerShell') Object.assign(input, { command: commandPreview(args.command), cwd });
         if (name === 'TaskOutput' || name === 'TaskStop') input.backgroundId = id(args.task_id ?? args.shell_id);
         if (name === 'Skill') input.skill = safeLabel(args.skill);
+        if (name === plannotatorTool) {
+          const target = typeof args.target === 'string' ? safeLabel(args.target.split(/[\\/]/).pop()) : undefined;
+          input.command = ['Plannotator', safeLabel(args.action) ?? 'review', target].filter(Boolean).join(' ');
+        }
         if (name === 'Agent' || name === 'Task') {
           input.agentType = safeLabel(args.subagent_type);
           input.agentTask = agentPreview(args.description ?? args.prompt);
@@ -138,10 +153,20 @@ export const claude: Adapter = {
     }
     if (record.type !== 'user') return;
     const content = array(message.content).map(row);
+    if (scope.child && at !== undefined) {
+      // A new message to the subagent (its task, or SendMessage resuming it) starts work; an interrupt stops it.
+      const text = typeof message.content === 'string' ? message.content : content.find(block => block.type === 'text' && typeof block.text === 'string')?.text;
+      if (typeof text === 'string' && text.trim()) {
+        emit({ type: 'session.updated', status: /^\[Request interrupted by user/.test(text) ? 'Cancelled' : 'Running',
+          turnId: id(record.uuid) ?? 'subagent:' + at }, 'Transcript', at);
+      }
+    }
     if (!scope.child && !record.isMeta && at !== undefined) {
       const text = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : content;
       const prompt = text.find(block => block.type === 'text' && typeof block.text === 'string' && block.text.trim() &&
         !/^\s*(?:<local-command-|<command-|<system-reminder>)/.test(block.text))?.text;
+      const decided = id(typeof prompt === 'string' ? plannotatorDecided.exec(prompt)?.[1] : undefined);
+      if (decided) emit({ type: 'task.updated', taskId: 'plannotator:' + decided, status: 'Completed' }, 'Transcript', at);
       if (prompt || content.some(block => block.type === 'image' || block.type === 'document')) {
         emit({ type: 'session.updated', prompt: agentPreview(prompt), status: 'Running',
           turnId: id(record.uuid) ?? 'prompt:' + at }, 'Transcript', at);
@@ -154,7 +179,8 @@ export const claude: Adapter = {
       const supplemental = blocks.length === 1 ? row(record.toolUseResult) : {};
       const content = resultText(value.content) ?? '';
       const raw = content.slice(0, 1500);
-      const backgroundId = id(supplemental.backgroundTaskId ?? supplemental.backgroundShellId);
+      const review = plannotatorOpened.exec(raw)?.[1];
+      const backgroundId = id(supplemental.backgroundTaskId ?? supplemental.backgroundShellId ?? (review && 'plannotator:' + review));
       const taskResult = /^<retrieval_status>[^<]+<\/retrieval_status>\s*<task_id>([^<]+)<\/task_id>\s*<task_type>local_bash<\/task_type>\s*<status>([a-z_]+)<\/status>/.exec(raw);
       const outcome: ToolOutcome = { status: value.is_error === true ? 'Failed' : 'Completed', summary: value.is_error === true ? 'Tool error recorded' : 'Result recorded',
         backgroundId: backgroundId ?? id(taskResult?.[1]), backgroundStatus: backgroundId ? 'Running' : taskResult ? status(taskResult[2]) : undefined,

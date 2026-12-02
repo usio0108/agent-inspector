@@ -7,6 +7,7 @@ import { JsonLines, readBytes, type RecordLine } from './jsonl';
 import { claude, statuslineRates } from './providers/claude';
 import { codex } from './providers/codex';
 import type { Candidate, ParseContext } from './providers/types';
+import { listProcesses, ownedProcesses, type Proc } from './processes';
 import { Projection, sessions, statusFreshness, type Session } from './state';
 
 const fileLimit = 96;
@@ -17,6 +18,7 @@ const adapters = { Codex: codex, 'Claude Code': claude };
 /** Written by the agent-inspector-usage Claude Code plugin or a statusLine command; see README. */
 export const claudeUsageFile = 'agent-inspector-usage.json';
 const usageBytes = 64 * 1024;
+const processEvery = 15_000;
 
 export interface Logs { codex: string; claude: string }
 interface Source extends Candidate { stat: Stats; base: string }
@@ -70,8 +72,10 @@ export class Collector {
   private claudeQuota?: { stat: Stats; rates: Rate[] };
   private clearBefore = 0;
   private liveUntil = 0;
+  private processAt = 0;
 
-  constructor(readonly roots: readonly string[], readonly logs: Logs, private readonly changed: (sessions: Session[]) => void) {}
+  constructor(readonly roots: readonly string[], readonly logs: Logs, private readonly changed: (sessions: Session[]) => void,
+    private readonly listProcs: () => Promise<Proc[]> = listProcesses) {}
 
   start(): void {
     if (this.fallback || this.stopped) return;
@@ -249,6 +253,10 @@ export class Collector {
     if (await this.readTitles()) updated = true;
     if (await this.readClaudeQuota()) updated = true;
     if (this.stopped) return;
+    if (now - this.processAt >= processEvery) {
+      this.processAt = now;
+      void this.readProcesses().catch(() => {});
+    }
     if (this.claudeQuota) {
       const { rates, stat } = this.claudeQuota;
       // Quota belongs to the account behind the Claude config directory, so it applies to every root session read from it.
@@ -262,6 +270,36 @@ export class Collector {
       if (now > this.liveUntil) this.liveUntil = 0;
       this.changed(snapshot);
     }
+  }
+
+  /** Lists processes an agent started and left running; transcripts record nothing about a command detached with `nohup` or `Start-Process`. */
+  async readProcesses(): Promise<void> {
+    const procs = await this.listProcs();
+    if (this.stopped || !procs.length) return;
+    const now = Date.now();
+    const owners = new Map<string, Projection>();
+    for (const { store } of this.cursors.values()) {
+      if (store.identity.provider === 'Claude Code' && !store.identity.child) owners.set(store.identity.sessionId, store);
+    }
+    let changed = false;
+    const seen = new Set<string>();
+    for (const owned of ownedProcesses(procs)) {
+      const store = owners.get(owned.session);
+      if (!store) continue;
+      const key = 'pid:' + owned.pid + ':' + owned.start;
+      seen.add(key);
+      if (!store.processes.has(key)) changed = true;
+      store.processes.set(key, { id: key, command: owned.label, owner: store.identity, start: owned.start, updated: now, status: 'Running', callId: key });
+    }
+    for (const { store } of this.cursors.values()) {
+      for (const [key, task] of store.processes) {
+        if (task.status === 'Running' && !seen.has(key)) {
+          store.processes.set(key, { ...task, status: 'Completed', updated: now });
+          changed = true;
+        } else if (task.status !== 'Running' && now - task.updated > 60 * 60 * 1000) store.processes.delete(key);
+      }
+    }
+    if (changed && !this.stopped) this.changed(this.snapshot());
   }
 
   private async readTitles(): Promise<boolean> {

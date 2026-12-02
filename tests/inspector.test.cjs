@@ -5,7 +5,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { Collector } = require('../dist/collector');
 const { JsonLines } = require('../dist/jsonl');
-const { observedStatus, Projection } = require('../dist/state');
+const { observedStatus, Projection, sessionStatus } = require('../dist/state');
 const { agentPreview, commandPreview, escapeHtml, localPath, sensitivePath } = require('../dist/boundary');
 const { buildSidebar, visibleUntil } = require('../dist/sidebar-content');
 const { WindowSessions } = require('../dist/window-sessions');
@@ -15,7 +15,7 @@ async function fixture(t) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-inspector-test-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const data = await setup(base);
-  const collector = new Collector([data.workspace], data.logs, () => {});
+  const collector = new Collector([data.workspace], data.logs, () => {}, async () => []);
   t.after(() => collector.dispose());
   await collector.scanNow();
   await collector.scanNow();
@@ -168,7 +168,7 @@ test('detects partial writes, rotation, clearing and restart without changing lo
   await collector.scanNow();
   assert(collector.snapshot().some(s => s.root.identity.sessionId === 'replacement'));
   assert(!collector.snapshot().some(s => s.root.identity.sessionId === 'codex-root'));
-  const restarted = new Collector([workspace], logs, () => {});
+  const restarted = new Collector([workspace], logs, () => {}, async () => []);
   t.after(() => restarted.dispose());
   await restarted.scanNow();
   assert(restarted.snapshot().some(s => s.root.calls.has('fresh')));
@@ -221,6 +221,76 @@ test('keeps a Claude background command running until its task notification arri
     content: '<task-notification>\n<task-id>bash-id</task-id>\n<tool-use-id>bash</tool-use-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>' }]));
   await collector.scanNow();
   assert.equal(pytest().status, 'Completed');
+});
+
+test('keeps a Claude subagent running between tool calls until it hands back', async t => {
+  const { collector, workspace, claudePath } = await fixture(t);
+  const childPath = path.join(path.dirname(claudePath), 'claude-root', 'subagents', 'agent-worker.jsonl');
+  const row = (at, type, message) => claudeRow(workspace, 'claude-root', at, type, { agentId: 'worker', isSidechain: true, message });
+  const state = () => {
+    const session = collector.snapshot().find(s => s.root.identity.provider === 'Claude Code');
+    const member = session.members.find(m => m.identity.agentId === 'worker');
+    const agent = session.agents.find(a => a.id === 'worker');
+    return [agent.status, sessionStatus(member, Date.now() + 60_000, agent.status, agent.at)];
+  };
+  const now = Date.now();
+  await fs.appendFile(childPath, line([
+    row(now - 300, 'assistant', { id: 'c1', content: [use('c-bash', 'Bash', { command: 'npm test' })], stop_reason: 'tool_use' }),
+    row(now - 200, 'user', { content: [result('c-bash', 'ok')] }),
+  ]));
+  await collector.scanNow();
+  assert.deepEqual(state(), ['Running', 'Running']);
+  await fs.appendFile(childPath, line([row(now - 100, 'assistant', { id: 'c2', content: [use('c-hand', 'SubagentHandback', { message: 'done' })], stop_reason: 'tool_use' })]));
+  await collector.scanNow();
+  assert.deepEqual(state(), ['Completed', 'Completed']);
+  await fs.appendFile(childPath, line([row(now - 90, 'user', { content: 'The coordinator sent a message while you were working: keep going' })]));
+  await collector.scanNow();
+  assert.deepEqual(state(), ['Running', 'Running']);
+  await fs.appendFile(childPath, line([row(now - 80, 'user', { content: [{ type: 'text', text: '[Request interrupted by user]' }] })]));
+  await collector.scanNow();
+  assert.deepEqual(state(), ['Cancelled', 'Cancelled']);
+  await fs.appendFile(childPath, line([row(now - 70, 'user', { content: 'Continue' }),
+    claudeRow(workspace, 'claude-root', now - 60, 'assistant', { agentId: 'worker', isSidechain: true, isApiErrorMessage: true,
+      message: { id: 'c3', content: [{ type: 'text', text: 'You have hit your limit' }], stop_reason: 'stop_sequence' } })]));
+  await collector.scanNow();
+  assert.deepEqual(state(), ['Failed', 'Failed']);
+});
+
+test('lists a Plannotator review as a background task until its decision arrives', async t => {
+  const { collector, claudePath, workspace } = await fixture(t);
+  const review = () => collector.snapshot().find(s => s.root.identity.provider === 'Claude Code').root.tasks().find(task => task.id === 'plannotator:pn-e7f9ff');
+  const now = Date.now();
+  await fs.appendFile(claudePath, line([
+    claudeRow(workspace, 'claude-root', now - 200, 'assistant', { message: { id: 'review-msg', content: [use('review', 'mcp__plannotator__plannotator', { action: 'annotate', target: 'plan.md', gate: true })] } }),
+    claudeRow(workspace, 'claude-root', now - 100, 'user', { message: { content: [result('review',
+      'Session: pn-e7f9ff\nTarget: plan.md\nOpened plan.md in Plannotator: http://localhost:53400\nThe reviewer is looking at it now. End your turn now and wait: their decision arrives later.')] } }),
+  ]));
+  await collector.scanNow();
+  assert.equal(review().status, 'Running');
+  assert.equal(review().command, 'Plannotator annotate plan.md');
+  await fs.appendFile(claudePath, line([claudeRow(workspace, 'claude-root', now, 'user', { message: { content: 'The plannotator plugin sent a message:\nPlannotator: plan.md (pn-e7f9ff) — Approved.' } })]));
+  await collector.scanNow();
+  assert.equal(review().status, 'Completed');
+});
+
+test('lists only processes an agent started and left running on their own', () => {
+  const { ownedProcesses } = require('../dist/processes');
+  const procs = [
+    { pid: 1, ppid: 0, start: 1, name: 'Code.exe', command: 'Code.exe' },
+    { pid: 2, ppid: 1, start: 2, name: 'claude.exe', command: 'claude.exe', session: 's1' },
+    { pid: 3, ppid: 2, start: 3, name: 'codebase-memory-mcp.exe', command: 'mcp', session: 's1' },
+    { pid: 4, ppid: 2, start: 4, name: 'bash.exe', command: 'bash -c \"npm run dev\"' },
+    { pid: 5, ppid: 4, start: 5, name: 'node.exe', command: 'node server.js', session: 's1' },
+    { pid: 6, ppid: 99, start: 6, name: 'powershell.exe', command: 'powershell -c Start-Sleep', session: 's1' },
+    { pid: 7, ppid: 6, start: 7, name: 'node.exe', command: 'node dev', session: 's1' },
+    { pid: 8, ppid: 98, start: 8, name: 'nohup.exe', command: 'nohup python app.py' },
+    { pid: 9, ppid: 8, start: 9, name: 'python.exe', command: 'python app.py', session: 's2' },
+    { pid: 10, ppid: 1, start: 10, name: 'pwsh.exe', command: 'pwsh' },
+    { pid: 11, ppid: 10, start: 11, name: 'node.exe', command: 'node user.js' },
+    { pid: 12, ppid: 97, start: 12, name: 'copilotapp.exe', command: 'copilotapp.exe' },
+  ];
+  assert.deepEqual(ownedProcesses(procs).map(item => [item.pid, item.session, item.label]).sort(),
+    [[6, 's1', 'node dev'], [9, 's2', 'python …']]);
 });
 
 test('finds the Claude CLI and installs or removes the usage plugin with fixed commands', async t => {
@@ -516,7 +586,10 @@ test('shows delegated details, live actions and terminal rows for ten seconds', 
   assert.match(idle.html, /npm run test …<\/span><span class="row-meta">Running/);
   const abandoned = buildSidebar(snapshot, snapshot[0].key, '', now + 13 * 60 * 60 * 1000);
   assert.match(abandoned.html, /<section class="activity-section"><h3>Background tasks<\/h3><div data-empty-group><\/div><\/section>/);
-  assert.match(idle.html, /<section class="activity-section"><h3>Subagents<\/h3><div class="agents" data-empty-group><\/div><\/section>/);
+  // A subagent whose turn started and has not ended is still working, even with nothing written for a minute.
+  assert.match(idle.html, /title="Explorer"/);
+  const stale = buildSidebar(snapshot, snapshot[0].key, '', now + 31 * 60 * 1000);
+  assert.match(stale.html, /<section class="activity-section"><h3>Subagents<\/h3><div class="agents" data-empty-group><\/div><\/section>/);
   assert.match(idle.html, /<h3>Subagents<\/h3>.*<h3>Background tasks<\/h3>/);
 });
 

@@ -88,7 +88,9 @@ async function setup(base, at = Date.now()) {
     fs.writeFile(path.join(childDir, 'agent-claude-child.jsonl'), line([
       claudeRow(workspace, 'claude-root', at - 1900, 'assistant', { agentId: 'claude-child', isSidechain: true,
         message: { id: 'child-msg', model: 'fixture-claude', content: [use('child-read', 'Read', { file_path: sample })] } }),
-      claudeRow(workspace, 'claude-root', at - 1800, 'user', { agentId: 'claude-child', isSidechain: true, message: { content: [result('child-read')] } })
+      claudeRow(workspace, 'claude-root', at - 1800, 'user', { agentId: 'claude-child', isSidechain: true, message: { content: [result('child-read')] } }),
+      claudeRow(workspace, 'claude-root', at - 1700, 'assistant', { agentId: 'claude-child', isSidechain: true,
+        message: { id: 'child-end', model: 'fixture-claude', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done' }] } })
     ])),
   ]);
   return { workspace, home, logs, codexPath, claudePath, sample, at };
