@@ -109,6 +109,7 @@ exports.run = async () => {
     assert.match(sidebar.content.html, /fixture-other-window[^]*?data-action="add-session"/);
     assert.equal((sidebar.content.html.match(/<article class="card/g) ?? []).length, 2);
     assert.match(sidebar.content.html, /aria-label="5-hour"/);
+    await vscode.commands.executeCommand('agentInspector.settings');
     const settings = vscode.workspace.getConfiguration('agentInspector');
     try {
       await settings.update('quotaDisplay', 'remaining', vscode.ConfigurationTarget.Workspace);

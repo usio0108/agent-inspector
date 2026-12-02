@@ -150,6 +150,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const choice = await vscode.window.showQuickPick(items, { placeHolder: 'Choose the active session', matchOnDetail: true });
     if (choice && window.select(choice.key, current)) render(true);
   });
+  register('settings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:' + context.extension.id));
   register('provider', async () => {
     const options: { label: string; value?: Provider }[] = [{ label: 'All providers' }, { label: 'Codex', value: 'Codex' }, { label: 'Claude Code', value: 'Claude Code' }];
     const choice = await vscode.window.showQuickPick(options, { placeHolder: 'Filter provider' });

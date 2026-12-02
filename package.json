@@ -2,7 +2,7 @@
   "name": "ai-agent-inspector",
   "displayName": "AI Agent Inspector",
   "description": "Monitor local Codex and Claude Code sessions, context, quotas, subagents, and background tasks in VS Code.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "usio0108",
   "icon": "media/icon.png",
   "license": "MIT",
@@ -16,7 +16,12 @@
   "categories": [
     "Other"
   ],
-  "keywords": ["codex", "claude code", "context window", "subagents"],
+  "keywords": [
+    "codex",
+    "claude code",
+    "context window",
+    "subagents"
+  ],
   "main": "./dist/extension.js",
   "extensionKind": [
     "workspace"
@@ -93,6 +98,12 @@
         "command": "agentInspector.uninstallClaudeUsage",
         "title": "Uninstall Claude Usage Plugin",
         "category": "AI Agent Inspector"
+      },
+      {
+        "command": "agentInspector.settings",
+        "title": "Open Settings",
+        "category": "AI Agent Inspector",
+        "icon": "$(gear)"
       }
     ],
     "menus": {
@@ -101,6 +112,11 @@
           "command": "agentInspector.provider",
           "when": "view == agentInspector.overview",
           "group": "navigation@2"
+        },
+        {
+          "command": "agentInspector.settings",
+          "when": "view == agentInspector.overview",
+          "group": "navigation@3"
         }
       ]
     },
@@ -109,8 +125,14 @@
       "properties": {
         "agentInspector.quotaDisplay": {
           "type": "string",
-          "enum": ["used", "remaining"],
-          "enumDescriptions": ["Show the percentage of the account quota used.", "Show the percentage of the account quota remaining."],
+          "enum": [
+            "used",
+            "remaining"
+          ],
+          "enumDescriptions": [
+            "Show the percentage of the account quota used.",
+            "Show the percentage of the account quota remaining."
+          ],
           "default": "used",
           "description": "Controls how the sidebar displays account quota."
         },
