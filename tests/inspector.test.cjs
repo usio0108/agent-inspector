@@ -279,7 +279,7 @@ test('lists only processes an agent started and left running on their own', () =
     { pid: 1, ppid: 0, start: 1, name: 'Code.exe', command: 'Code.exe' },
     { pid: 2, ppid: 1, start: 2, name: 'claude.exe', command: 'claude.exe', session: 's1' },
     { pid: 3, ppid: 2, start: 3, name: 'codebase-memory-mcp.exe', command: 'mcp', session: 's1' },
-    { pid: 4, ppid: 2, start: 4, name: 'bash.exe', command: 'bash -c \"npm run dev\"' },
+    { pid: 4, ppid: 2, start: 4, name: 'bash.exe', command: 'bash -c "npm run dev"' },
     { pid: 5, ppid: 4, start: 5, name: 'node.exe', command: 'node server.js', session: 's1' },
     { pid: 6, ppid: 99, start: 6, name: 'powershell.exe', command: 'powershell -c Start-Sleep', session: 's1' },
     { pid: 7, ppid: 6, start: 7, name: 'node.exe', command: 'node dev', session: 's1' },

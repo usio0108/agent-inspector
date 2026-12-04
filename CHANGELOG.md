@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1
+
+- Add a settings button to the sidebar title bar. It opens the settings for this extension, such as quota shown as used or remaining.
+- Keep a session Running, or Waiting for a user question, while a tool call is open, for up to 30 minutes.
+- Show a session as Running while its background commands or async agents run.
+- List background work that an agent started but the transcript does not record as a task. Programs that you start yourself are not listed.
+- List Plannotator reviews until their decision arrives, and list PowerShell `run_in_background` tasks like Bash tasks. Hover a task row to see its full name.
+- Keep a subagent Running until it hands back. Show an interrupted subagent as Cancelled and an API error as Failed.
+- Show subagent rows as model / effort, and move the agent type to the tooltip and the details panel. Indent a subagent's current action under its model label.
+
 ## 0.1.0
 
 - Detect local Codex and Claude Code sessions in trusted desktop workspaces. Keep the latest interactive sessions visible in standby.

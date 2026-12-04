@@ -209,7 +209,12 @@ exports.run = async () => {
         throw new Error(error.message + ': ' + JSON.stringify(expired), { cause: error });
       }
     }
-    await fs.appendFile(log, line([event(Date.now(), 'task_complete', { turn_id: 'live-turn' })]));
+    // Running background work keeps the session Running, so the fixture's test command and the Explorer finish first.
+    await fs.appendFile(log, line([
+      event(Date.now(), 'item_completed', { item: { type: 'CommandExecution', id: 'test-finished', source: 'unified_exec_interaction', process_id: '1234',
+        command: ['npm', 'run', 'test'], status: 'completed', exit_code: 0 } }),
+      event(Date.now(), 'collab_waiting_end', { statuses: { child: { completed: 'Sample checked' }, grandchild: { completed: 'Done' } } }),
+      event(Date.now(), 'task_complete', { turn_id: 'live-turn' })]));
     await until(() => /class="card selected"[^]*?<h2[^>]*>Inspect the example project<\/h2>[^]*?<span>Standby<\/span>/.test(sidebar.content.html),
       'Codex session disappeared when its turn moved to standby');
     require('../dist/extension').deactivate();
