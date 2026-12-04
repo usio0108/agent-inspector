@@ -211,6 +211,9 @@ h3 {
 .activity-row { min-width: 0; padding: 2px 6px 2px 0; }
 .activity-row > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-row > .muted { margin-left: auto; white-space: nowrap; }
+/* A subagent's current action sits under its model label and reads secondary to it. */
+.agent-branch .item-body > .activity-row { margin-inline-start: 10px; }
+.agent-branch .activity-row > :first-child { color: var(--muted); }
 .empty-inline { margin: 3px 6px 5px; }
 .text-button, .diff {
   cursor: pointer;
