@@ -14,6 +14,7 @@ export interface Task {
   id: string;
   command?: string;
   cwd?: string;
+  url?: string;
   owner: Identity;
   start: number;
   status: Status;
@@ -287,9 +288,9 @@ export class Projection {
       const { start, end, background } = call;
       if (!start) continue;
       const cell = background?.id.startsWith('cell:');
-      if (background && (cell ? start.name === 'exec' : start.name === 'exec_command' || start.name === 'Bash' || start.name === 'PowerShell' || start.name === 'mcp__plannotator__plannotator')) {
+      if (background && (cell ? start.name === 'exec' : start.name === 'exec_command' || start.name === 'Bash' || start.name === 'PowerShell' || start.name === 'Monitor' || start.name === 'mcp__plannotator__plannotator')) {
         if (background.at >= (tasks.get(background.id)?.updated ?? 0)) {
-          tasks.set(background.id, { id: background.id, command: start.command, cwd: start.cwd,
+          tasks.set(background.id, { id: background.id, command: start.command, cwd: start.cwd, url: end?.url,
             owner: this.identity, start: start.at, updated: background.at, status: 'Running', callId: call.id });
         }
         continue;
@@ -424,5 +425,31 @@ export function sessions(projections: Iterable<Projection>): Session[] {
       all.push({ key: scope + ':' + root.identity.sessionId, root, title: root.title, members, agents: [...agents.values()] });
     }
   }
-  return all.sort((a, b) => (b.root.identity.started ?? 0) - (a.root.identity.started ?? 0) || a.key.localeCompare(b.key));
+  return adoptExecRuns(all).sort((a, b) => (b.root.identity.started ?? 0) - (a.root.identity.started ?? 0) || a.key.localeCompare(b.key));
+}
+
+// A `codex exec` run started from a Claude shell call is that agent's helper, so it shows as its subagent rather than its own session.
+// shortcut: overlapping `codex exec` calls attach each run to the latest call that started before it; match the prompt if that misattributes.
+function adoptExecRuns(all: Session[]): Session[] {
+  const hosts = all.filter(session => session.root.identity.provider === 'Claude Code');
+  return all.filter(run => {
+    const { provider, runtime, started, agentId } = run.root.identity;
+    if (provider !== 'Codex' || runtime !== 'Exec' || started === undefined) return true;
+    let host: { session: Session; member: Projection; at: number } | undefined;
+    for (const session of hosts) for (const member of session.members) {
+      const tasks = new Map(member.tasks().map(task => [task.callId, task]));
+      for (const { id, start, end } of member.calls.values()) {
+        if (!start?.launchesCodex || start.at > started || start.at <= (host?.at ?? -Infinity)) continue;
+        const task = tasks.get(id);
+        const until = task ? (task.status === 'Running' ? Infinity : task.updated) : end?.at ?? Infinity;
+        if (started <= until) host = { session, member, at: start.at };
+      }
+    }
+    if (!host) return true;
+    const { root } = run;
+    host.session.members.push(...run.members);
+    host.session.agents.push(...run.agents, { id: agentId, parent: host.member.identity.agentId, name: 'Codex', task: root.title,
+      started, model: root.metrics.model, effort: root.metrics.effort, status: root.turn?.status ?? 'Unknown', at: root.turn?.at ?? root.updated });
+    return false;
+  });
 }

@@ -223,6 +223,32 @@ test('keeps a Claude background command running until its task notification arri
   assert.equal(pytest().status, 'Completed');
 });
 
+test('shows a codex exec run started from a Claude shell call as that session\'s subagent', async t => {
+  const { collector, workspace, claudePath, logs } = await fixture(t);
+  const now = Date.now();
+  const row = (at, type, message) => claudeRow(workspace, 'claude-root', at, type, { message });
+  await fs.appendFile(claudePath, line([
+    row(now - 900, 'assistant', { id: 'x1', content: [use('x-codex', 'Bash', { command: 'cd repo && codex exec --sandbox read-only "review it" < /dev/null' })], stop_reason: 'tool_use' }),
+    row(now - 100, 'user', { content: [result('x-codex', 'done')] }),
+  ]));
+  const meta = codexMeta(workspace, 'exec-run', now - 800);
+  Object.assign(meta.payload, { originator: 'codex_exec', source: 'exec' });
+  await fs.writeFile(path.join(dateDir(logs.codex, now), 'rollout-exec-run.jsonl'), line([meta,
+    { timestamp: new Date(now - 790).toISOString(), type: 'turn_context', payload: { model: 'gpt-exec', effort: 'high' } },
+    event(now - 700, 'task_started', { turn_id: 'turn-exec' }),
+    event(now - 200, 'task_complete', { turn_id: 'turn-exec' })]));
+  await collector.scanNow();
+  await collector.scanNow();
+  const snapshot = collector.snapshot();
+  assert.equal(snapshot.some(session => session.root.identity.agentId === 'exec-run'), false);
+  const claude = snapshot.find(session => session.root.identity.provider === 'Claude Code');
+  const run = claude.agents.find(agent => agent.id === 'exec-run');
+  assert.equal(run.parent, 'claude-root');
+  assert.equal(run.model, 'gpt-exec');
+  assert.equal(run.status, 'Completed');
+  assert.ok(claude.members.some(member => member.identity.agentId === 'exec-run'));
+});
+
 test('keeps a Claude subagent running between tool calls until it hands back', async t => {
   const { collector, workspace, claudePath } = await fixture(t);
   const childPath = path.join(path.dirname(claudePath), 'claude-root', 'subagents', 'agent-worker.jsonl');
@@ -268,9 +294,32 @@ test('lists a Plannotator review as a background task until its decision arrives
   await collector.scanNow();
   assert.equal(review().status, 'Running');
   assert.equal(review().command, 'Plannotator annotate plan.md');
+  assert.equal(review().url, 'http://localhost:53400');
+  assert.match(buildSidebar(collector.snapshot(), undefined, '').html, /<a href="http:\/\/localhost:53400">/);
   await fs.appendFile(claudePath, line([claudeRow(workspace, 'claude-root', now, 'user', { message: { content: 'The plannotator plugin sent a message:\nPlannotator: plan.md (pn-e7f9ff) — Approved.' } })]));
   await collector.scanNow();
   assert.equal(review().status, 'Completed');
+});
+
+test('lists background tasks a Claude subagent starts and ends them on its notice', async t => {
+  const { collector, workspace, claudePath } = await fixture(t);
+  const childPath = path.join(path.dirname(claudePath), 'claude-root', 'subagents', 'agent-worker.jsonl');
+  const row = (at, type, fields) => claudeRow(workspace, 'claude-root', at, type, { agentId: 'worker', isSidechain: true, ...fields });
+  const tasks = () => collector.snapshot().find(s => s.root.identity.provider === 'Claude Code').members
+    .find(m => m.identity.agentId === 'worker').tasks().map(task => [task.id, task.command, task.status]);
+  const now = Date.now();
+  await fs.appendFile(childPath, line([
+    row(now - 500, 'assistant', { message: { id: 'c1', content: [use('c-bg', 'Bash', { command: 'mvn test', run_in_background: true }),
+      use('c-moved', 'Bash', { command: 'npm run lint' }), use('c-mon', 'Monitor', { command: 'npm run watch' })], stop_reason: 'tool_use' } }),
+    row(now - 400, 'user', { message: { content: [result('c-bg', 'Command running in background with ID: bo1udq1cq. Output is being written to: x')] } }),
+    row(now - 300, 'user', { message: { content: [result('c-moved', 'Command was moved to the background (ID: b2w4k95cq) after running for 180s.')] } }),
+    row(now - 200, 'user', { message: { content: [result('c-mon', 'Monitor started (task bn402jqhk, expires in 15m)')] } }),
+    row(now - 100, 'attachment', { attachment: { type: 'queued_command',
+      prompt: '<task-notification>\n<task-id>bo1udq1cq</task-id>\n<status>completed</status>\n</task-notification>' } }),
+  ]));
+  await collector.scanNow();
+  assert.deepEqual(tasks().sort(), [
+    ['b2w4k95cq', 'npm run lint', 'Running'], ['bn402jqhk', 'npm run watch', 'Running'], ['bo1udq1cq', 'mvn test', 'Completed']]);
 });
 
 test('lists only processes an agent started and left running on their own', () => {
@@ -288,6 +337,7 @@ test('lists only processes an agent started and left running on their own', () =
     { pid: 10, ppid: 1, start: 10, name: 'pwsh.exe', command: 'pwsh' },
     { pid: 11, ppid: 10, start: 11, name: 'node.exe', command: 'node user.js' },
     { pid: 12, ppid: 97, start: 12, name: 'copilotapp.exe', command: 'copilotapp.exe' },
+    { pid: 13, ppid: 96, start: 13, name: 'codebase-memory-mcp.exe', command: 'codebase-memory-mcp.exe --cbm-daemon-internal', session: 's1', server: true },
   ];
   assert.deepEqual(ownedProcesses(procs).map(item => [item.pid, item.session, item.label]).sort(),
     [[6, 's1', 'node dev'], [9, 's2', 'python …']]);

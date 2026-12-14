@@ -2,7 +2,7 @@
   "name": "ai-agent-inspector",
   "displayName": "AI Agent Inspector",
   "description": "Monitor local Codex and Claude Code sessions, context, quotas, subagents, and background tasks in VS Code.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "usio0108",
   "icon": "media/icon.png",
   "license": "MIT",

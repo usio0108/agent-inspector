@@ -2,7 +2,7 @@
 
 Agent Inspector is a read-only sidebar for local Codex and Claude Code sessions in desktop VS Code. It shows context usage, available quota, subagents, and background tasks.
 
-![Agent Inspector sidebar with a session overview, quota meters, and context usage](docs/sidebar.png)
+<img src="docs/sidebar.png" width="300" alt="Agent Inspector sidebar with a session overview, quota meters, and context usage">
 
 ## Install
 

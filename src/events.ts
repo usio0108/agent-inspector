@@ -36,6 +36,8 @@ export interface FileOperation {
 export interface ToolInput {
   name: string;
   command?: string;
+  /** The shell command starts a `codex exec` run; the command itself stays withheld. */
+  launchesCodex?: boolean;
   cwd?: string;
   backgroundId?: string;
   files?: FileOperation[];
@@ -53,6 +55,8 @@ export interface ToolOutcome {
   agentResult?: string;
   summary?: string;
   files?: FileOperation[];
+  /** A local page the background task serves, such as a Plannotator review. */
+  url?: string;
 }
 export type EventPayload =
   | { type: 'session.updated'; model?: string; effort?: string; window?: number; status?: Status; turnId?: string;

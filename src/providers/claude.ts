@@ -12,6 +12,7 @@ const rateWindows = new Map([['five_hour', 300], ['seven_day', 10080]]);
 const plannotatorTool = 'mcp__plannotator__plannotator';
 // The plannotator tool returns at once; the reviewer's decision arrives later as a user turn naming the same session.
 const plannotatorOpened = /^Session: (pn-[a-z0-9-]+)\n[\s\S]*End your turn now and wait/;
+const plannotatorUrl = /\bin Plannotator: (https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/\S*)?)/;
 // The plugin prefixes the turn with "The plannotator plugin sent a message:".
 const plannotatorDecided = /(?:^|\n)Plannotator: [^\n]*? \((pn-[a-z0-9-]+)\) — /;
 
@@ -123,7 +124,10 @@ export const claude: Adapter = {
         const action = fileActions.get(name);
         const file = action && operation(scope, action, args.file_path ?? args.notebook_path ?? args.path ?? (action === 'SEARCH' ? cwd : undefined), cwd);
         if (file) input.files = [file];
-        if (name === 'Bash' || name === 'PowerShell') Object.assign(input, { command: commandPreview(args.command), cwd });
+        if (name === 'Bash' || name === 'PowerShell' || name === 'Monitor') {
+          Object.assign(input, { command: commandPreview(args.command), cwd });
+          if (typeof args.command === 'string' && /\bcodex(?:\.exe)?\s+exec\b/i.test(args.command)) input.launchesCodex = true;
+        }
         if (name === 'TaskOutput' || name === 'TaskStop') input.backgroundId = id(args.task_id ?? args.shell_id);
         if (name === 'Skill') input.skill = safeLabel(args.skill);
         if (name === plannotatorTool) {
@@ -138,8 +142,11 @@ export const claude: Adapter = {
       }
       return;
     }
-    if (record.type === 'queue-operation' && record.operation === 'enqueue' && typeof record.content === 'string') {
-      const notice = /^<task-notification>\s*<task-id>([^<]+)<\/task-id>[\s\S]*?<status>([a-z_]+)<\/status>/.exec(record.content);
+    // A subagent transcript gets the notice as a queued_command attachment instead of a queue operation.
+    const queued = record.type === 'queue-operation' && record.operation === 'enqueue' ? record.content :
+      record.type === 'attachment' && row(record.attachment).type === 'queued_command' ? row(record.attachment).prompt : undefined;
+    if (typeof queued === 'string') {
+      const notice = /^<task-notification>\s*<task-id>([^<]+)<\/task-id>[\s\S]*?<status>([a-z_]+)<\/status>/.exec(queued);
       const taskId = id(notice?.[1]);
       const state = status(notice?.[2]);
       if (taskId && state !== 'Unknown') emit({ type: 'task.updated', taskId, status: state }, 'Transcript', at);
@@ -180,13 +187,17 @@ export const claude: Adapter = {
       const content = resultText(value.content) ?? '';
       const raw = content.slice(0, 1500);
       const review = plannotatorOpened.exec(raw)?.[1];
-      const backgroundId = id(supplemental.backgroundTaskId ?? supplemental.backgroundShellId ?? (review && 'plannotator:' + review));
+      // Subagent transcripts carry no toolUseResult, so the task ID comes from the result text there.
+      // shortcut: a subagent command that prints this text adds a false task row, check the task's output file if that shows up.
+      const started = scope.child && record.toolUseResult === undefined && /^(?:Command running in background with ID: |Command was moved to the background \(ID: |Monitor started \(task )(\w+)/.exec(raw)?.[1];
+      const backgroundId = id(supplemental.backgroundTaskId ?? supplemental.backgroundShellId ?? (review && 'plannotator:' + review) ?? started);
       const taskResult = /^<retrieval_status>[^<]+<\/retrieval_status>\s*<task_id>([^<]+)<\/task_id>\s*<task_type>local_bash<\/task_type>\s*<status>([a-z_]+)<\/status>/.exec(raw);
       const outcome: ToolOutcome = { status: value.is_error === true ? 'Failed' : 'Completed', summary: value.is_error === true ? 'Tool error recorded' : 'Result recorded',
         backgroundId: backgroundId ?? id(taskResult?.[1]), backgroundStatus: backgroundId ? 'Running' : taskResult ? status(taskResult[2]) : undefined,
         exitCode: integer(supplemental.exitCode), agentId: id(supplemental.agentId),
         agentStatus: supplemental.status ? status(supplemental.status) : undefined,
-        agentResult: id(supplemental.agentId) ? agentPreview(supplemental.summary ?? resultText(supplemental.content)) : undefined };
+        agentResult: id(supplemental.agentId) ? agentPreview(supplemental.summary ?? resultText(supplemental.content)) : undefined,
+        url: review ? plannotatorUrl.exec(raw)?.[1] : undefined };
       const file = operation(scope, supplemental.type === 'create' ? 'CREATE' : 'EDIT', supplemental.filePath, cwd);
       if (file && (supplemental.type === 'create' || supplemental.type === 'update')) outcome.files = [file];
       if (outcome.exitCode && outcome.status === 'Completed') outcome.status = 'Failed';

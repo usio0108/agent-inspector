@@ -2,11 +2,15 @@ import { execFile } from 'node:child_process';
 import * as path from 'node:path';
 import { commandPreview, id } from './boundary';
 
-/** `session` is the CLAUDE_CODE_SESSION_ID the process inherited: Claude Code sets it for everything its tools start. */
-export interface Proc { pid: number; ppid: number; start: number; name: string; command: string; session?: string }
+/**
+ * `session` is the CLAUDE_CODE_SESSION_ID the process inherited: Claude Code sets it for everything it starts.
+ * `server` marks processes that also inherited CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS, which Claude Code sets for MCP servers and not for tool shells.
+ */
+export interface Proc { pid: number; ppid: number; start: number; name: string; command: string; session?: string; server?: boolean }
 export interface Owned { pid: number; start: number; session: string; label: string }
 
 const sessionVariable = 'CLAUDE_CODE_SESSION_ID';
+const serverVariable = 'CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS';
 const shells = /^(?:bash|sh|zsh|dash|fish|cmd|pwsh|powershell|conhost|nohup|env|timeout|start)(?:\.exe)?$/i;
 const agent = /^(?:claude|codex)(?:\.exe)?$/i;
 
@@ -44,7 +48,8 @@ public static class AgentInspectorEnv {
 '@
 Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ p = $_.ProcessId; q = $_.ParentProcessId; n = $_.Name; c = $_.CommandLine;
   s = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 };
-  e = [AgentInspectorEnv]::Get([int]$_.ProcessId, '${sessionVariable}') } } | ConvertTo-Json -Compress`;
+  e = ($e = [AgentInspectorEnv]::Get([int]$_.ProcessId, '${sessionVariable}'));
+  m = if ($e) { [bool][AgentInspectorEnv]::Get([int]$_.ProcessId, '${serverVariable}') } else { $false } } } | ConvertTo-Json -Compress`;
 
 function run(file: string, args: string[]): Promise<string> {
   return new Promise(resolve => execFile(file, args, { windowsHide: true, timeout: 20_000, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8' },
@@ -56,7 +61,7 @@ export async function listProcesses(): Promise<Proc[]> {
   if (process.platform === 'win32') {
     try {
       const rows = JSON.parse(await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', windowsScript]) || '[]');
-      return (Array.isArray(rows) ? rows : [rows]).map(r => ({ pid: r.p, ppid: r.q, start: r.s, name: String(r.n ?? ''), command: String(r.c ?? ''), session: id(r.e) }));
+      return (Array.isArray(rows) ? rows : [rows]).map(r => ({ pid: r.p, ppid: r.q, start: r.s, name: String(r.n ?? ''), command: String(r.c ?? ''), session: id(r.e), server: r.m === true }));
     } catch { return []; }
   }
   // shortcut: `ps e` appends the environment to the command on Linux and macOS; untested there, read /proc if it misreads.
@@ -67,7 +72,8 @@ export async function listProcesses(): Promise<Proc[]> {
     const [, pid, ppid, start, all] = match as unknown as [string, string, string, string, string];
     const session = id(new RegExp('(?:^|\\s)' + sessionVariable + '=(\\S+)').exec(all)?.[1]);
     const command = all.replace(/\s+[A-Za-z_][A-Za-z0-9_]*=.*$/, '');
-    return [{ pid: Number(pid), ppid: Number(ppid), start: Date.parse(start), name: path.basename(command.split(/\s/, 1)[0] ?? ''), command, session }];
+    const server = new RegExp('(?:^|\\s)' + serverVariable + '=').test(all);
+    return [{ pid: Number(pid), ppid: Number(ppid), start: Date.parse(start), name: path.basename(command.split(/\s/, 1)[0] ?? ''), command, session, server }];
   });
 }
 
@@ -81,6 +87,7 @@ function label(proc: Proc): string {
  * Finds processes an agent's tools started and left running on their own.
  * A process belongs to a session only by the session id it inherited, so programs the user starts never count.
  * Processes still under a live agent are skipped: those are running tool calls, MCP servers or tasks the transcript tracks.
+ * MCP servers and the daemons they leave behind are skipped even after their agent exits: no tool started them.
  */
 export function ownedProcesses(procs: Proc[]): Owned[] {
   const byPid = new Map(procs.map(proc => [proc.pid, proc]));
@@ -90,7 +97,7 @@ export function ownedProcesses(procs: Proc[]): Owned[] {
   };
   const detached = new Set<Proc>();
   for (const proc of procs) {
-    if (!proc.session || agent.test(proc.name) || /^conhost/i.test(proc.name)) continue;
+    if (!proc.session || proc.server || agent.test(proc.name) || /^conhost/i.test(proc.name)) continue;
     let up = parent(proc);
     while (up && !agent.test(up.name)) up = parent(up);
     if (!up) detached.add(proc);

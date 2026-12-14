@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- Stop listing MCP servers, and the daemons they leave running, as background tasks after their Claude Code session exits.
+- Show a Codex run that a Claude Code session starts with `codex exec` as that session's subagent, not as a separate session.
+- List the background commands and Monitor watches that a Claude Code subagent starts, and mark them done when their notice arrives.
+- Show a Plannotator review's local URL in its background task row. Click the link to open the review in your browser.
+
 ## 0.1.1
 
 - Add a settings button to the sidebar title bar. It opens the settings for this extension, such as quota shown as used or remaining.

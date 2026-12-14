@@ -145,8 +145,8 @@ function taskRow(task: Task, key: string, render: RenderState): string {
   const directory = task.cwd && inside(task.owner.workspace, task.cwd) ? task.cwd : undefined;
   return disclosure(key, '<span class="row-title" title="' + e(command) + '">' + e(command) + '</span>' +
     '<span class="row-meta">' + e(statusLabel(state)) + duration(task.start, state === 'Running' ? undefined : task.updated) + '</span>',
-    '<div class="item-body">' +
-    (directory ? details([['Working directory', directory]]) : '<p class="empty-inline">Working directory unavailable</p>') + '</div>',
+    '<div class="item-body">' + (task.url ? '<p class="empty-inline"><a href="' + e(task.url) + '">' + e(task.url) + '</a></p>' :
+    directory ? details([['Working directory', directory]]) : '<p class="empty-inline">Working directory unavailable</p>') + '</div>',
     { className: 'item', expire: expire(taskDeadline(task), render) });
 }
 
