@@ -128,7 +128,10 @@ export const codex: Adapter = {
     const meta = row(record.payload);
     const sessionId = id(meta.id ?? meta.session_id);
     const cwd = localPath(meta.cwd);
-    const workspace = cwd && workspaceFor(roots, cwd);
+    const inWorkspace = cwd && workspaceFor(roots, cwd);
+    // A Claude agent may run `codex exec` in a sibling worktree; keep it so adoptExecRuns can attach it, and keep the file boundary at a real root.
+    const outside = !inWorkspace && string(meta.source) === 'exec';
+    const workspace = inWorkspace || (outside ? roots[0] : undefined);
     if (!sessionId || !cwd || !workspace) return;
     const origin = string(meta.originator) ?? '';
     const source = string(meta.source);
@@ -138,7 +141,8 @@ export const codex: Adapter = {
     const runtime = source === 'vscode' || origin === 'codex_vscode' ? 'VS Code' : source === 'exec' ? 'Exec' : source === 'cli' ? 'CLI' : 'Unknown';
     const parentAgentId = id(spawn.parent_thread_id);
     return { provider: 'Codex', runtime, sessionId, agentId: sessionId, parentAgentId, workspace, cwd,
-      child: !!parentAgentId, started: time(meta.timestamp ?? record.timestamp), name: safeLabel(spawn.agent_nickname ?? spawn.agent_role) };
+      child: !!parentAgentId, started: time(meta.timestamp ?? record.timestamp), name: safeLabel(spawn.agent_nickname ?? spawn.agent_role),
+      outside: outside || undefined };
   },
 
   parse(record, scope, emit, context) {
@@ -163,7 +167,7 @@ export const codex: Adapter = {
     if (record.type === 'event_msg') {
       switch (payload.type) {
         case 'user_message':
-          if (!scope.child && cwd && workspaceFor([scope.workspace], cwd)) {
+          if (!scope.child && cwd && (scope.outside || workspaceFor([scope.workspace], cwd))) {
             emit({ type: 'session.updated', prompt: agentPreview(payload.message) }, 'Transcript', at);
           }
           return;
@@ -187,7 +191,7 @@ export const codex: Adapter = {
         }
         case 'item_completed': {
           const item = row(payload.item);
-          if (item.type === 'UserMessage' && !scope.child && cwd && workspaceFor([scope.workspace], cwd)) {
+          if (item.type === 'UserMessage' && !scope.child && cwd && (scope.outside || workspaceFor([scope.workspace], cwd))) {
             const text = array(item.content).map(row).find(part => part.type === 'text')?.text;
             emit({ type: 'session.updated', prompt: agentPreview(text) }, 'Transcript', at);
           }

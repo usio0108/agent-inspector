@@ -15,6 +15,9 @@ const plannotatorOpened = /^Session: (pn-[a-z0-9-]+)\n[\s\S]*End your turn now a
 const plannotatorUrl = /\bin Plannotator: (https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/\S*)?)/;
 // The plugin prefixes the turn with "The plannotator plugin sent a message:".
 const plannotatorDecided = /(?:^|\n)Plannotator: [^\n]*? \((pn-[a-z0-9-]+)\) — /;
+// A review the agent closes gets no decision. The result has one line per review, and "Not closed: …" lines stay open.
+const plannotatorClosed = /^Closed .+ \((pn-[a-z0-9-]+)\): /gm;
+const plannotatorCloseEnd = '\nNothing more arrives for a review you closed.';
 
 function resetAt(seconds: unknown): number | undefined {
   const value = number(seconds);
@@ -52,8 +55,9 @@ function runtime(entrypoint: unknown) {
 
 export const claude: Adapter = {
   identify(records, candidate, roots) {
-    for (const record of records) {
-      if (record.type !== 'user' && record.type !== 'assistant' && record.type !== 'system') continue;
+    const messages = records.filter(record => record.type === 'user' || record.type === 'assistant' || record.type === 'system');
+    // A first message with a large attached file can exceed the probe. Attachment records are the fallback, since they can predate a subagent's start.
+    for (const record of [...messages, ...records.filter(record => record.type === 'attachment')]) {
       const sessionId = id(record.sessionId);
       const cwd = localPath(record.cwd);
       const workspace = cwd && workspaceFor(roots, cwd);
@@ -187,6 +191,11 @@ export const claude: Adapter = {
       const content = resultText(value.content) ?? '';
       const raw = content.slice(0, 1500);
       const review = plannotatorOpened.exec(raw)?.[1];
+      if (value.is_error !== true && content.endsWith(plannotatorCloseEnd)) {
+        for (const [, closed] of content.matchAll(plannotatorClosed)) {
+          emit({ type: 'task.updated', taskId: 'plannotator:' + closed, status: 'Completed' }, 'Tool result', at);
+        }
+      }
       // Subagent transcripts carry no toolUseResult, so the task ID comes from the result text there.
       // shortcut: a subagent command that prints this text adds a false task row, check the task's output file if that shows up.
       const started = scope.child && record.toolUseResult === undefined && /^(?:Command running in background with ID: |Command was moved to the background \(ID: |Monitor started \(task )(\w+)/.exec(raw)?.[1];

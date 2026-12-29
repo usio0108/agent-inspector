@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3
+
+- Show a `codex exec` run as its Claude Code session's subagent also when it runs outside the workspace, such as in a sibling git worktree.
+- Mark a Plannotator review done when the agent closes it. It no longer stays Running in the background tasks.
+- Show a Claude Code session, and its subagents, when its first message has a large attached file. Such sessions were missing from the sidebar.
+- Add the `agentInspector.detectProcesses` setting. Turn it off to stop the extension from reading the command lines and environment variables of other processes, which it does since 0.1.1 to find work that an agent left running.
+
 ## 0.1.2
 
 - Stop listing MCP servers, and the daemons they leave running, as background tasks after their Claude Code session exits.

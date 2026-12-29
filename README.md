@@ -12,7 +12,7 @@ Use VS Code 1.96 or later. In Extensions, search for **AI Agent Inspector** by u
 code --install-extension usio0108.ai-agent-inspector
 ```
 
-To install a local build, choose **Install from VSIX…** in Extensions and select `ai-agent-inspector-0.1.0.vsix`.
+To install a local build, choose **Install from VSIX…** in Extensions and select the `ai-agent-inspector-<version>.vsix` file that `npm run package` creates.
 
 1. Open a trusted workspace folder and run Codex or Claude Code as usual.
 2. Select **Agent Inspector** in the Activity Bar. Sessions appear automatically. The most recent interactive session for each provider stays visible in standby after its turn ends.
@@ -32,6 +32,8 @@ Background tasks and subagents appear beneath the session that started them. A g
 - Claude Code supplies model, token counts, and the latest request's input context from local transcripts. When the transcript omits the window size, the sidebar estimates the percentage for known model defaults or shows the input token count. The model name drops the `claude-` prefix, for example `opus-5-5`.
 - Claude Code transcripts record account quota only after a request is refused. The sidebar then shows that window at 100% with its reset time. To see quota at other times, see [Claude Code quota](#claude-code-quota).
 - Running and waiting require recent runtime evidence. Stale activity leaves the live list. A running background command stays listed until its end is recorded, for up to 12 hours. Command rows use sanitized previews.
+- A process that a Claude Code session started and left running also appears as a background task, even when the transcript does not record it. To find these, the extension reads the command lines and environment variables of other processes. Set `agentInspector.detectProcesses` to `false` to turn this off. See [Security](SECURITY.md).
+- A `codex exec` run that a Claude Code session starts appears as that session's subagent, also when it runs outside the workspace.
 - Task and completion previews appear in subagent Details when records supply them. Recent file and skill activity uses correlated tool evidence.
 
 ### Claude Code quota

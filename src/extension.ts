@@ -6,6 +6,7 @@ import { inside, localPath, sensitivePath, skillRoots } from './boundary';
 import { claudeUsageFile, Collector, type Logs } from './collector';
 import { cli, findClaude, installPlugin, isInstalled, uninstallPlugin } from './claude-plugin';
 import type { Provider } from './events';
+import { listProcesses } from './processes';
 import { sessionKey, sessionTitle, type FileTarget } from './sidebar-content';
 import type { Session } from './state';
 import { Sidebar } from './views';
@@ -77,12 +78,13 @@ export function activate(context: vscode.ExtensionContext): void {
     scanning = false;
     if (config() && vscode.workspace.isTrusted && roots.length) {
       scanning = true;
+      const detectProcesses = vscode.workspace.getConfiguration('agentInspector').get<boolean>('detectProcesses', true);
       collector = new Collector(roots, logs, sessions => {
         current = sessions;
         scanning = false;
         render();
         if (sessions.some(session => session.root.identity.provider === 'Claude Code')) void offerUsagePlugin();
-      });
+      }, detectProcesses ? listProcesses : async () => []);
       collector.start();
     }
     render();
@@ -177,7 +179,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(sidebar, vscode.window.registerWebviewViewProvider('agentInspector.overview', sidebar),
     vscode.workspace.onDidChangeWorkspaceFolders(reload), vscode.workspace.onDidGrantWorkspaceTrust(reload),
     vscode.workspace.onDidChangeConfiguration(event => {
-      if (event.affectsConfiguration('agentInspector.enabled')) reload();
+      if (event.affectsConfiguration('agentInspector.enabled') || event.affectsConfiguration('agentInspector.detectProcesses')) reload();
       else if (event.affectsConfiguration('agentInspector.quotaDisplay')) render();
     }));
   stop = () => { collector?.dispose(); sidebar.dispose(); };

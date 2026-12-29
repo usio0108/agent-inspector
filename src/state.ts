@@ -445,7 +445,7 @@ function adoptExecRuns(all: Session[]): Session[] {
         if (started <= until) host = { session, member, at: start.at };
       }
     }
-    if (!host) return true;
+    if (!host) return !run.root.identity.outside;
     const { root } = run;
     host.session.members.push(...run.members);
     host.session.agents.push(...run.agents, { id: agentId, parent: host.member.identity.agentId, name: 'Codex', task: root.title,

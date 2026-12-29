@@ -16,6 +16,8 @@ export interface Identity {
   started?: number;
   name?: string;
   child: boolean;
+  /** A `codex exec` run whose cwd is outside every workspace root; shown only when a Claude shell call in the workspace started it. */
+  outside?: boolean;
 }
 export interface Usage {
   input?: number;

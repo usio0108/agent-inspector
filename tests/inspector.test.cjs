@@ -47,6 +47,27 @@ test('scopes concurrent sessions and reconstructs nested Codex and Claude owners
   assert.equal(child.activity()[0].status, 'Completed');
 });
 
+test('finds a Claude session and its subagent when the first message exceeds the identity probe', async t => {
+  const { collector, workspace, claudePath } = await fixture(t);
+  const now = Date.now();
+  const row = (at, type, fields) => claudeRow(workspace, 'large-root', at, type, fields);
+  const childDir = path.join(path.dirname(claudePath), 'large-root', 'subagents');
+  await fs.mkdir(childDir, { recursive: true });
+  await fs.writeFile(path.join(path.dirname(claudePath), 'large-root.jsonl'), line([
+    row(now - 900, 'attachment', { isSidechain: false, entrypoint: 'claude-vscode', attachment: { type: 'hook_success' } }),
+    row(now - 800, 'user', { message: { content: [{ type: 'document', source: { data: 'a'.repeat(300 * 1024) } }, { type: 'text', text: 'Review it' }] } }),
+  ]));
+  await fs.writeFile(path.join(childDir, 'agent-large-child.jsonl'), line([
+    row(now - 60_000, 'attachment', { agentId: 'large-child', isSidechain: true, attachment: { type: 'queued_command' } }),
+    row(now - 700, 'user', { agentId: 'large-child', isSidechain: true, message: { content: 'Check the document' } }),
+  ]));
+  for (let scan = 0; scan < 4; scan++) await collector.scanNow();
+  const session = collector.snapshot().find(item => item.root.identity.sessionId === 'large-root');
+  assert.equal(session?.root.identity.runtime, 'VS Code');
+  assert.deepEqual(session.agents.map(agent => [agent.id, agent.status]), [['large-child', 'Running']]);
+  assert.equal(session.members.find(member => member.identity.child).identity.started, now - 700);
+});
+
 test('joins out-of-order tool results and displays only confirmed background commands', async t => {
   const { collector, codexPath, claudePath, workspace } = await fixture(t);
   const get = provider => collector.snapshot().find(session => session.root.identity.provider === provider).root;
@@ -223,31 +244,40 @@ test('keeps a Claude background command running until its task notification arri
   assert.equal(pytest().status, 'Completed');
 });
 
-test('shows a codex exec run started from a Claude shell call as that session\'s subagent', async t => {
-  const { collector, workspace, claudePath, logs } = await fixture(t);
-  const now = Date.now();
-  const row = (at, type, message) => claudeRow(workspace, 'claude-root', at, type, { message });
-  await fs.appendFile(claudePath, line([
-    row(now - 900, 'assistant', { id: 'x1', content: [use('x-codex', 'Bash', { command: 'cd repo && codex exec --sandbox read-only "review it" < /dev/null' })], stop_reason: 'tool_use' }),
-    row(now - 100, 'user', { content: [result('x-codex', 'done')] }),
-  ]));
-  const meta = codexMeta(workspace, 'exec-run', now - 800);
-  Object.assign(meta.payload, { originator: 'codex_exec', source: 'exec' });
-  await fs.writeFile(path.join(dateDir(logs.codex, now), 'rollout-exec-run.jsonl'), line([meta,
-    { timestamp: new Date(now - 790).toISOString(), type: 'turn_context', payload: { model: 'gpt-exec', effort: 'high' } },
-    event(now - 700, 'task_started', { turn_id: 'turn-exec' }),
-    event(now - 200, 'task_complete', { turn_id: 'turn-exec' })]));
-  await collector.scanNow();
-  await collector.scanNow();
-  const snapshot = collector.snapshot();
-  assert.equal(snapshot.some(session => session.root.identity.agentId === 'exec-run'), false);
-  const claude = snapshot.find(session => session.root.identity.provider === 'Claude Code');
-  const run = claude.agents.find(agent => agent.id === 'exec-run');
-  assert.equal(run.parent, 'claude-root');
-  assert.equal(run.model, 'gpt-exec');
-  assert.equal(run.status, 'Completed');
-  assert.ok(claude.members.some(member => member.identity.agentId === 'exec-run'));
-});
+for (const [where, cwd] of [['in the workspace', ws => ws], ['in a sibling worktree', ws => ws + '-worktree']]) {
+  test(`shows a codex exec run ${where} started from a Claude shell call as that session's subagent`, async t => {
+    const { collector, workspace, claudePath, logs } = await fixture(t);
+    const now = Date.now();
+    const row = (at, type, message) => claudeRow(workspace, 'claude-root', at, type, { message });
+    await fs.appendFile(claudePath, line([
+      row(now - 900, 'assistant', { id: 'x1', content: [use('x-codex', 'Bash', { command: 'cd repo && codex exec --sandbox read-only "review it" < /dev/null' })], stop_reason: 'tool_use' }),
+      row(now - 100, 'user', { content: [result('x-codex', 'done')] }),
+    ]));
+    const execRun = (sessionId, started) => {
+      const meta = codexMeta(workspace, sessionId, started);
+      Object.assign(meta.payload, { originator: 'codex_exec', source: 'exec', cwd: cwd(workspace) });
+      return fs.writeFile(path.join(dateDir(logs.codex, now), `rollout-${sessionId}.jsonl`), line([meta,
+        { timestamp: new Date(started + 10).toISOString(), type: 'turn_context', payload: { model: 'gpt-exec', effort: 'high' } },
+        event(started + 100, 'task_started', { turn_id: 'turn-exec' }),
+        event(started + 600, 'task_complete', { turn_id: 'turn-exec' })]));
+    };
+    await execRun('exec-run', now - 800);
+    // Started before any Claude call that launches codex, so nothing adopts it.
+    await execRun('stray-run', now - 5000);
+    await collector.scanNow();
+    await collector.scanNow();
+    const snapshot = collector.snapshot();
+    assert.equal(snapshot.some(session => session.root.identity.agentId === 'exec-run'), false);
+    const claude = snapshot.find(session => session.root.identity.provider === 'Claude Code');
+    const run = claude.agents.find(agent => agent.id === 'exec-run');
+    assert.equal(run.parent, 'claude-root');
+    assert.equal(run.model, 'gpt-exec');
+    assert.equal(run.status, 'Completed');
+    assert.ok(claude.members.some(member => member.identity.agentId === 'exec-run'));
+    const stray = snapshot.some(session => session.root.identity.agentId === 'stray-run');
+    assert.equal(stray, cwd(workspace) === workspace);
+  });
+}
 
 test('keeps a Claude subagent running between tool calls until it hands back', async t => {
   const { collector, workspace, claudePath } = await fixture(t);
@@ -299,6 +329,30 @@ test('lists a Plannotator review as a background task until its decision arrives
   await fs.appendFile(claudePath, line([claudeRow(workspace, 'claude-root', now, 'user', { message: { content: 'The plannotator plugin sent a message:\nPlannotator: plan.md (pn-e7f9ff) — Approved.' } })]));
   await collector.scanNow();
   assert.equal(review().status, 'Completed');
+});
+
+test('ends only the Plannotator reviews that a close result reports as closed', async t => {
+  const { collector, claudePath, workspace } = await fixture(t);
+  const states = () => Object.fromEntries(collector.snapshot().find(s => s.root.identity.provider === 'Claude Code').root.tasks()
+    .filter(task => task.id.startsWith('plannotator:')).map(task => [task.id.slice('plannotator:'.length), task.status]));
+  const now = Date.now();
+  const call = (at, callId, input, text) => [
+    claudeRow(workspace, 'claude-root', at, 'assistant', { message: { id: 'msg-' + callId, content: [use(callId, 'mcp__plannotator__plannotator', input)] } }),
+    claudeRow(workspace, 'claude-root', at + 10, 'user', { message: { content: [result(callId, text)] } }),
+  ];
+  const open = (at, reviewId, target) => call(at, 'open-' + reviewId, { action: 'review', target },
+    'Session: ' + reviewId + '\nTarget: ' + target + '\nOpened changes in ' + target + ' in Plannotator: http://localhost:53400\nThe reviewer is looking at it now. End your turn now and wait: their decision arrives later.');
+  await fs.appendFile(claudePath, line([...open(now - 900, 'pn-aaaaaa', 'one'), ...open(now - 800, 'pn-bbbbbb', 'two'),
+    ...open(now - 700, 'pn-cccccc', 'three'), ...open(now - 600, 'pn-dddddd', 'four'),
+    ...call(now - 500, 'close-one', { action: 'close', session: 'pn-aaaaaa' },
+      'Closed changes in one (pn-aaaaaa): no unsent comments.\nNothing more arrives for a review you closed.')]));
+  await collector.scanNow();
+  assert.deepEqual(states(), { 'pn-aaaaaa': 'Completed', 'pn-bbbbbb': 'Running', 'pn-cccccc': 'Running', 'pn-dddddd': 'Running' });
+  await fs.appendFile(claudePath, line(call(now - 400, 'close-all', { action: 'close', session: 'all' },
+    'Closed changes in two (pn-bbbbbb): no unsent comments.\nClosed changes in three (pn-cccccc): 2 unsent comments saved as a draft.\n' +
+    'Not closed: changes in four (pn-dddddd) was already decided; its decision arrives as a message.\nNothing more arrives for a review you closed.')));
+  await collector.scanNow();
+  assert.deepEqual(states(), { 'pn-aaaaaa': 'Completed', 'pn-bbbbbb': 'Completed', 'pn-cccccc': 'Completed', 'pn-dddddd': 'Running' });
 });
 
 test('lists background tasks a Claude subagent starts and ends them on its notice', async t => {
